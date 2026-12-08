@@ -1388,13 +1388,16 @@ function BacklogView({
 // ─── TaskDetailCenter ─────────────────────────────────────────
 
 function TaskDetailCenter({
-  tab, onSwitchToEditor, onSwitchToDetail, onTaskUpdated, currentActor,
+  tab, onSwitchToEditor, onSwitchToDetail, onTaskUpdated, currentActor, onOpenProcedure, onOpenInChat,
 }: {
   tab: WorkspaceTab & { type: 'task' };
   onSwitchToEditor: () => void;
   onSwitchToDetail: () => void;
   onTaskUpdated: (task: EnrichedTask) => void;
   currentActor: TaskActor | null;
+  /** autre version du même processus (AS IS ou TO BE) : ouverte dans un onglet de l'espace de travail */
+  onOpenProcedure?: (procedureId: string) => void;
+  onOpenInChat?: (procedureId: string) => void;
 }) {
   const { task, mode, procedure } = tab;
   const [message, setMessage] = useState('');
@@ -1418,7 +1421,8 @@ function TaskDetailCenter({
           <span className="text-xs text-gray-600 font-medium truncate">{procedure.nom}</span>
         </div>
         <div className="flex-1 overflow-hidden">
-          <ProcedureEditor key={procedure.id} procedure={procedure} hideHeader />
+          <ProcedureEditor key={procedure.id} procedure={procedure} hideHeader
+            onOpenProcedure={onOpenProcedure} onOpenInChat={onOpenInChat} />
         </div>
       </div>
     );
@@ -2635,6 +2639,8 @@ export default function WorkspaceShell({ openProcedureId, onNavigateBack, onOpen
               onSwitchToDetail={switchToDetail}
               onTaskUpdated={updateActiveTask}
               currentActor={currentActor}
+              onOpenProcedure={openEditorTab}
+              onOpenInChat={onOpenStudio}
             />
           )}
           {activeTab.type === 'campaign' && (
@@ -2657,7 +2663,8 @@ export default function WorkspaceShell({ openProcedureId, onNavigateBack, onOpen
           )}
           {activeTab.type === 'editor' && (
             activeTab.procedure
-              ? <ProcedureEditor key={activeTab.procedureId} procedure={activeTab.procedure} hideHeader />
+              ? <ProcedureEditor key={activeTab.procedureId} procedure={activeTab.procedure} hideHeader
+                  onOpenProcedure={openEditorTab} onOpenInChat={onOpenStudio} />
               : <div className="flex items-center justify-center h-full bg-gray-50"><Loader2 className="w-5 h-5 animate-spin text-blue-400" /></div>
           )}
         </div>

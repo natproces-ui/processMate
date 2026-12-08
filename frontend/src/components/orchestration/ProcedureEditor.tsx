@@ -2,7 +2,7 @@
 
 import SourceCitation from '@/components/shared/SourceCitation';
 import CircuitBar from '@/components/shared/CircuitBar';
-import { useState, useRef, useCallback, useEffect } from 'react';
+import { useState, useRef, useCallback, useEffect, useMemo } from 'react';
 import dynamic from 'next/dynamic';
 import { generateBPMNSimple } from '@/logic/bpmnGeneratorSimple';
 import { parseWorkflowFromModeler, type ParseResult } from '@/logic/bpmnParser';
@@ -10,6 +10,10 @@ import type { Table1Row } from '@/logic/types';
 import { TaskEnrichment, DEFAULT_PROCESS_METADATA, mergeEnrichments, mergeProcedureMetadata } from '@/logic/bpmnTypes';
 import type { BpmnEditorHandle } from '@/components/new-way/BpmnEditor';
 import DocumentExportPanel from '@/components/DocumentExportPanel';
+import ProcedureOverview from '@/components/processmate/ProcedureOverview';
+import ProcedureAnalysis from '@/components/processmate/ProcedureAnalysis';
+import ProcedureCompare, { diffVersions } from '@/components/processmate/ProcedureCompare';
+import { VersionSwitch, compareSideFromProcedure, useProcedurePair, type VersionSide } from '@/components/processmate/procedureVersions';
 import ChatInterface from '@/components/ChatInterface';
 import SaveToBiblioModal from '@/components/SaveToBiblioModal';
 import { Procedure } from '@/lib/orchestrationApi';
@@ -30,7 +34,7 @@ import { diffWorkflows, isEmptyDiff, isLabelOnly } from '@/logic/workflowDiff';
 import {
     Download, Save, Maximize2, X, MessageSquare,
     CheckCircle, AlertCircle, Loader2,
-    Edit2, Check, FileText, Settings2, GitBranch, AlignLeft, Wrench, RotateCw, Link2, Play, History,
+    Edit2, Check, FileText, Settings2, GitBranch, AlignLeft, Wrench, RotateCw, Link2, Play, History, Columns2, Target,
 } from 'lucide-react';
 
 const BpmnEditor = dynamic(() => import('@/components/new-way/BpmnEditor'), {
@@ -47,7 +51,7 @@ const BpmnEditor = dynamic(() => import('@/components/new-way/BpmnEditor'), {
 
 // ─── Types ────────────────────────────────────────────────────
 
-type Section = 'caracteristiques' | 'qualite' | 'diagramme' | 'descriptions' | 'outils' | 'liens';
+type Section = 'ensemble' | 'caracteristiques' | 'qualite' | 'diagramme' | 'descriptions' | 'outils' | 'liens' | 'analyse' | 'comparer';
 
 interface ExtendedMeta {
     objet: string;
@@ -84,9 +88,13 @@ function emptyEnrichment(id: string): TaskEnrichment {
 interface Props {
     procedure: Procedure;
     hideHeader?: boolean;
+    /** ouvrir une autre version du même processus (AS IS ou TO BE) dans l'espace de travail */
+    onOpenProcedure?: (procedureId: string) => void;
+    /** ouvrir cette procédure à côté du chat (même version) */
+    onOpenInChat?: (procedureId: string) => void;
 }
 
-export default function ProcedureEditor({ procedure, hideHeader }: Props) {
+export default function ProcedureEditor({ procedure, hideHeader, onOpenProcedure, onOpenInChat }: Props) {
 
     // ─── Données ──────────────────────────────────────────────
     const [data, setData] = useState<Table1Row[]>(() => (procedure as any).workflow_json || []);
@@ -106,7 +114,9 @@ export default function ProcedureEditor({ procedure, hideHeader }: Props) {
     const [title] = useState(procedure.nom);
 
     // ─── UI ───────────────────────────────────────────────────
-    const [activeSection, setActiveSection] = useState<Section>('caracteristiques');
+    const [activeSection, setActiveSection] = useState<Section>('ensemble');
+    // section quittée pour « Comparer » : on y revient en fermant la comparaison
+    const beforeCompare = useRef<Section>('ensemble');
     const [chatOpen, setChatOpen] = useState(false);
     const [chatMounted, setChatMounted] = useState(false);
     useEffect(() => { if (chatOpen) setChatMounted(true); }, [chatOpen]);
@@ -196,6 +206,46 @@ export default function ProcedureEditor({ procedure, hideHeader }: Props) {
         else if (data.length > 0) setBpmnXml(generateBPMNSimple(data, title));
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
+
+    // ─── AS IS / TO BE (mêmes composants que le panneau du chat) ──
+    const { pair, reload: reloadPair } = useProcedurePair(procedure.id);
+    const side: VersionSide = pair?.tobe && pair.tobe.id === procedure.id ? 'tobe' : 'asis';
+    /** onglet TO BE choisi alors qu'aucun TO BE n'existe encore : on le dit, et on propose de le créer */
+    const [tobeMissing, setTobeMissing] = useState(false);
+    const [creatingTobe, setCreatingTobe] = useState(false);
+    const tobeDiff = useMemo(() => {
+        if (side !== 'tobe' || !pair?.tobe) return undefined;
+        return diffVersions((pair.asis.workflow_json || []) as Table1Row[], data,
+            (pair.tobe.metadata?.origines as Record<string, string> | undefined) || {}).tobeDiff;
+    }, [side, pair, data]);
+    const selectVersion = (target: VersionSide) => {
+        if (!pair) return;
+        if (target === side) { setTobeMissing(false); return; }
+        const id = target === 'asis' ? pair.asis.id : pair.tobe?.id;
+        if (id) { setTobeMissing(false); onOpenProcedure?.(id); return; }
+        setTobeMissing(true);
+    };
+    const createTobe = async () => {
+        if (!pair) return;
+        setCreatingTobe(true);
+        try {
+            const r = await orchestrationApi.createTobe(pair.asis.id);
+            await reloadPair();
+            setTobeMissing(false);
+            showSuccess('TO BE créé à partir de l’AS IS. L’AS IS reste inchangé.');
+            onOpenProcedure?.(r.procedure.id);
+        } catch (e) { showError(e instanceof Error ? e.message : 'TO BE impossible à créer'); }
+        finally { setCreatingTobe(false); }
+    };
+    const toggleCompare = () => {
+        if (activeSection === 'comparer') { setActiveSection(beforeCompare.current); return; }
+        beforeCompare.current = activeSection;
+        setActiveSection('comparer');
+    };
+    // les irritants sont rattachés à l'AS IS : sur le TO BE, l'onglet n'existe pas
+    useEffect(() => {
+        if (side === 'tobe' && activeSection === 'analyse') setActiveSection('ensemble');
+    }, [side, activeSection]);
 
     // ─── Persistance centrale ─────────────────────────────────
     const saveToDb = useCallback(async (
@@ -495,12 +545,14 @@ export default function ProcedureEditor({ procedure, hideHeader }: Props) {
 
     // ─── Config sections ──────────────────────────────────────
     const SECTIONS: { id: Section; label: string; icon: React.ReactNode }[] = [
+        { id: 'ensemble', label: 'Vue d’ensemble', icon: <Columns2 className="w-3.5 h-3.5" /> },
         { id: 'caracteristiques', label: 'Caractéristiques', icon: <FileText className="w-3.5 h-3.5" /> },
         { id: 'qualite', label: 'Qualité', icon: <Settings2 className="w-3.5 h-3.5" /> },
         { id: 'diagramme', label: 'Diagramme', icon: <GitBranch className="w-3.5 h-3.5" /> },
         { id: 'descriptions', label: 'Descriptions', icon: <AlignLeft className="w-3.5 h-3.5" /> },
         { id: 'outils', label: 'Applicatifs', icon: <Wrench className="w-3.5 h-3.5" /> },
         { id: 'liens', label: 'Liens', icon: <Link2 className="w-3.5 h-3.5" /> },
+        ...(side === 'asis' ? [{ id: 'analyse' as Section, label: 'Irritants et pistes', icon: <Target className="w-3.5 h-3.5" /> }] : []),
     ];
 
     // ─── Bouton éditer / édition terminée ─────────────────────
@@ -564,21 +616,34 @@ export default function ProcedureEditor({ procedure, hideHeader }: Props) {
 
             {/* Navigation sections */}
             <div className="flex-shrink-0 bg-white border-b border-slate-200 px-6">
-                <div className="flex items-center">
+                <div className="flex min-w-0 items-center gap-3">
+                    {/* les onglets passent à la ligne plutôt que de se cacher ; la version et les actions restent visibles à droite */}
+                    <div className="flex min-w-0 flex-1 flex-wrap items-center">
                     {SECTIONS.map(s => (
                         <button key={s.id} type="button" onClick={() => setActiveSection(s.id)}
-                            className={`flex items-center gap-1.5 px-4 py-3 text-sm font-medium border-b-2 transition-colors whitespace-nowrap ${activeSection === s.id
-                                ? 'border-blue-600 text-blue-700'
+                            className={`flex items-center px-2.5 py-3 text-sm font-medium border-b-2 transition-colors whitespace-nowrap ${activeSection === s.id
+                                ? 'border-petrole text-neutral-900'
                                 : 'border-transparent text-slate-500 hover:text-slate-700 hover:border-slate-300'
                                 }`}>
-                            {s.icon}{s.label}
+                            {s.label}
                         </button>
                     ))}
-                    <button type="button" onClick={() => setWalkthroughOpen(true)} disabled={data.length === 0}
-                        title="Parcourir les écrans de la procédure, étape par étape"
-                        className="ml-auto flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 disabled:opacity-40 whitespace-nowrap">
-                        <Play className="w-3.5 h-3.5" fill="currentColor" />Défiler les écrans
-                    </button>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2">
+                        {pair && <VersionSwitch pair={pair} side={tobeMissing ? 'tobe' : side} onSelect={selectVersion} />}
+                        {pair?.tobe && !tobeMissing && (
+                            <button type="button" onClick={toggleCompare} aria-pressed={activeSection === 'comparer'}
+                                title={side === 'tobe' ? 'Afficher l’AS IS à côté du TO BE' : 'Afficher le TO BE à côté de l’AS IS'}
+                                className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium whitespace-nowrap ${activeSection === 'comparer' ? 'border-petrole bg-petrole-tint text-petrole' : 'border-slate-200 text-slate-700 hover:bg-slate-50'}`}>
+                                <Columns2 className="w-3.5 h-3.5" />{activeSection === 'comparer' ? 'Fermer la comparaison' : 'Comparer'}
+                            </button>
+                        )}
+                        <button type="button" onClick={() => setWalkthroughOpen(true)} disabled={data.length === 0}
+                            title="Parcourir les écrans de la procédure, étape par étape"
+                            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 disabled:opacity-40 whitespace-nowrap">
+                            <Play className="w-3.5 h-3.5" fill="currentColor" />Défiler les écrans
+                        </button>
+                    </div>
                 </div>
             </div>
 
@@ -607,6 +672,53 @@ export default function ProcedureEditor({ procedure, hideHeader }: Props) {
                         />
                     </div>
                 )}
+
+                {/* TO BE pas encore créé : on le dit, la version affichée reste l'AS IS */}
+                {tobeMissing && pair && (
+                    <div className="rounded-xl border border-petrole/30 bg-petrole-tint px-4 py-3">
+                        <p className="text-sm font-semibold text-slate-900">Le TO BE est identique à l’AS IS pour l’instant.</p>
+                        <p className="mt-0.5 text-xs leading-relaxed text-slate-700">
+                            Créez-le pour le modifier : il part d’une copie de l’AS IS, qui reste intact. Pour le mettre à niveau avec
+                            l’assistant, ouvrez-le à côté du chat.
+                        </p>
+                        <div className="mt-2.5 flex flex-wrap gap-2">
+                            <button type="button" onClick={() => void createTobe()} disabled={creatingTobe}
+                                className="flex items-center gap-1.5 rounded-lg bg-petrole px-3 py-1.5 text-xs font-medium text-white hover:opacity-90 disabled:opacity-50">
+                                {creatingTobe && <Loader2 className="h-3.5 w-3.5 animate-spin" />}Créer le TO BE
+                            </button>
+                            {onOpenInChat && (
+                                <button type="button" onClick={() => onOpenInChat(pair.asis.id)}
+                                    className="rounded-lg border border-petrole bg-white px-3 py-1.5 text-xs font-medium text-petrole hover:bg-petrole-tint">
+                                    Ouvrir à côté du chat
+                                </button>
+                            )}
+                        </div>
+                    </div>
+                )}
+
+                {/* VUE D'ENSEMBLE : logigramme et détail des étapes (TO BE : ce qui change est coloré) */}
+                {activeSection === 'ensemble' && (
+                    bpmnXml && data.length > 0
+                        ? <div className="h-[calc(100vh-15rem)] min-h-[480px]"><ProcedureOverview xml={bpmnXml} rows={data} enrichments={enrichments} diff={tobeDiff} /></div>
+                        : <p className="text-sm text-slate-500">Aucune étape pour l’instant.</p>
+                )}
+
+                {/* IRRITANTS ET PISTES : défaillances de l'AS IS, reliées au logigramme */}
+                {activeSection === 'analyse' && side === 'asis' && bpmnXml && (
+                    <div className="h-[calc(100vh-15rem)] min-h-[480px]"><ProcedureAnalysis procedureId={procedure.id} xml={bpmnXml} rows={data} /></div>
+                )}
+
+                {/* COMPARER : l'autre version à côté, telle qu'au référentiel */}
+                {activeSection === 'comparer' && pair?.tobe && bpmnXml && (() => {
+                    const current = { rows: data, xml: bpmnXml, enrichments };
+                    const other = compareSideFromProcedure(side === 'tobe' ? pair.asis : pair.tobe);
+                    return (
+                        <div className="h-[calc(100vh-15rem)] min-h-[520px]">
+                            <ProcedureCompare asis={side === 'tobe' ? other : current} tobe={side === 'tobe' ? current : other}
+                                origines={(pair.tobe.metadata?.origines as Record<string, string> | undefined) || undefined} />
+                        </div>
+                    );
+                })()}
 
                 {/* ══════════════════════════════════════════════
                     CARACTÉRISTIQUES

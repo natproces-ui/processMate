@@ -39,6 +39,7 @@ import ProcedureOverview from '@/components/processmate/ProcedureOverview';
 import ProcedureAnalysis from '@/components/processmate/ProcedureAnalysis';
 import ProcedureCompare, { type CompareSide, diffVersions } from '@/components/processmate/ProcedureCompare';
 import ReferentialPicker from '@/components/processmate/ReferentialPicker';
+import { VersionSwitch, compareSideFromProcedure } from '@/components/processmate/procedureVersions';
 import { versionLabel } from '@/lib/procedureVersion';
 import type { Procedure as DbProcedure } from '@/lib/orchestrationApi';
 import type { StepLinkedDiagramHandle } from '@/components/shared/StepLinkedDiagram';
@@ -1249,12 +1250,7 @@ export default function SttPanel({ workflowId, onBack, currentActorId, fromClini
     // circuit de validation de la version affichée : responsables sous le nom, actions dans le bouton Enregistrer
     const circuit = useCircuit(canSave && !showingOther ? activeInst?.workflow_db_id : null,
         async () => { if (activeInst) await handleSave(activeInst.title, '', undefined); });
-    const sideOf = (p: DbProcedure): CompareSide => {
-        const rows = (p.workflow_json || []) as Table1Row[];
-        const enr = new Map<string, TaskEnrichment>();
-        Object.entries(p.enrichments_json || {}).forEach(([k, v]) => { if (k !== '__bpmn_xml__') enr.set(k, v as TaskEnrichment); });
-        return { rows, enrichments: enr, xml: (p.enrichments_json?.__bpmn_xml__ as string) || (rows.length ? generateBPMNSimple(rows, p.nom) : '') };
-    };
+    const sideOf = compareSideFromProcedure;
     const compareData = useMemo(() => {
         if (!pair?.tobe || !activeBpmnXml) return null;
         const current: CompareSide = { rows: activeData, xml: activeBpmnXml, enrichments: activeEnrichments };
@@ -1780,19 +1776,8 @@ export default function SttPanel({ workflowId, onBack, currentActorId, fromClini
                             <div className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-2 lg:flex-nowrap">
                                 {/* Version du processus, en face du nom : AS IS ou TO BE */}
                                 {pair && (
-                                    <div role="tablist" aria-label="Version du processus" className="inline-flex shrink-0 rounded-lg border border-neutral-300 p-0.5">
-                                        {([['asis', 'AS IS'], ['tobe', 'TO BE']] as const).map(([id, label]) => {
-                                            const st = id === 'asis' ? pair.asis.status : pair.tobe ? pair.tobe.status : 'identique à l’AS IS';
-                                            const inChat = chatIndexOf(id === 'asis' ? pair.asis.id : pair.tobe?.id) >= 0;
-                                            return (
-                                                <button key={id} type="button" role="tab" aria-selected={side === id} onClick={() => selectSide(id)}
-                                                    title={`${label} : ${st}${inChat ? ', dans le chat' : ''}`}
-                                                    className={`rounded-md px-2.5 py-1 text-xs font-semibold ${side === id ? 'bg-petrole text-white' : 'text-neutral-700 hover:bg-neutral-100'}`}>
-                                                    {label}
-                                                </button>
-                                            );
-                                        })}
-                                    </div>
+                                    <VersionSwitch pair={pair} side={side} onSelect={selectSide}
+                                        describe={(id, st) => `${id === 'asis' ? 'AS IS' : 'TO BE'} : ${st}${chatIndexOf(id === 'asis' ? pair.asis.id : pair.tobe?.id) >= 0 ? ', dans le chat' : ''}`} />
                                 )}
                                 {pair?.tobe && !showingOther && (
                                     <button type="button" onClick={() => setComparing(c => !c)} aria-pressed={comparing}
