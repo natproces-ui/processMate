@@ -28,6 +28,8 @@ export function processMateHref(query: string, target: {
     const params = new URLSearchParams(query);
     const previousTab = params.get('tab');
     for (const key of ['module', 'studio', 'tool', 'from', 'returnTab', 'returnProcedure']) params.delete(key);
+    // procédure ouverte dans l'éditeur et sa vue : seulement dans l'espace de travail
+    if ((target.tab || 'procedures') !== 'workspace') { params.delete('procedure'); params.delete('vue'); }
     if (target.tab && target.tab !== previousTab) params.delete('subtab');
     params.set('tab', target.tab || 'procedures');
     if (target.module === 'stt') {

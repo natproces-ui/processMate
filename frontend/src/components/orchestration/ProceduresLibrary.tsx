@@ -183,17 +183,17 @@ function VersionCells({ proc, onOpen }: { proc: Procedure; onOpen?: (id: string)
     const open = (id: string) => (e: React.MouseEvent) => { e.stopPropagation(); onOpen?.(id); };
     return (
         <span className="flex shrink-0 items-center">
-            <button type="button" onClick={open(proc.id)} title="Ouvrir l’AS IS dans le chat"
+            <button type="button" onClick={open(proc.id)} title="Ouvrir l’AS IS dans l’éditeur"
                 className={`${VERSION_COL} flex justify-start rounded-md px-1.5 py-0.5 hover:bg-white`}>
                 <StatusBadge status={proc.status} />
             </button>
             {proc.tobe_id ? (
-                <button type="button" onClick={open(proc.tobe_id)} title="Ouvrir le TO BE dans le chat"
+                <button type="button" onClick={open(proc.tobe_id)} title="Ouvrir le TO BE dans l’éditeur"
                     className={`${VERSION_COL} flex justify-start rounded-md px-1.5 py-0.5 hover:bg-white`}>
                     <StatusBadge status={proc.tobe_status || 'Brouillon'} />
                 </button>
             ) : (
-                <button type="button" onClick={open(proc.id)} title="Pas de TO BE propre : le TO BE est identique à l’AS IS. Ouvrir dans le chat pour le mettre à niveau"
+                <button type="button" onClick={open(proc.id)} title="Pas de TO BE propre : le TO BE est identique à l’AS IS. Ouvrir l’AS IS dans l’éditeur pour créer le TO BE"
                     className={`${VERSION_COL} flex justify-start rounded-md px-1.5 py-0.5 text-[11px] text-neutral-500 hover:bg-white whitespace-nowrap`}>
                     Identique à l’AS IS
                 </button>
@@ -524,7 +524,7 @@ export default function ProceduresLibrary({ onOpenEditor, onOpenTasks, onAssignT
                                 {proc.has_unsaved_changes && <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-orange-100 text-orange-700 shrink-0">Modifié</span>}
                                 {proc.ref && <span className="text-[10px] text-gray-400 font-mono shrink-0">{proc.ref}</span>}
                                 <span className="flex-1" />
-                                <VersionCells proc={proc} onOpen={onOpenStudio ?? onOpenEditor} />
+                                <VersionCells proc={proc} onOpen={onOpenEditor ?? onOpenStudio} />
                             </div>
                         ))}
 
@@ -614,7 +614,7 @@ export default function ProceduresLibrary({ onOpenEditor, onOpenTasks, onAssignT
                                     <MoreVertical className="w-4 h-4" />
                                 </button>
                                 {proc.has_unsaved_changes && <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-orange-100 text-orange-700 shrink-0">Modifié</span>}
-                                <VersionCells proc={proc} onOpen={onOpenStudio ?? onOpenEditor} />
+                                <VersionCells proc={proc} onOpen={onOpenEditor ?? onOpenStudio} />
                             </div>
                         ))}
                     </div>
@@ -698,7 +698,7 @@ export default function ProceduresLibrary({ onOpenEditor, onOpenTasks, onAssignT
                                         </button>
                                         {proc.has_unsaved_changes && <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-orange-100 text-orange-700 shrink-0">Modifié</span>}
                                         <span className="flex-1" />
-                                        <VersionCells proc={proc} onOpen={onOpenStudio ?? onOpenEditor} />
+                                        <VersionCells proc={proc} onOpen={onOpenEditor ?? onOpenStudio} />
                                     </div>
                                 ))}
                             </div>

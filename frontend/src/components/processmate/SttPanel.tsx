@@ -26,11 +26,12 @@ import { saveTargetsApi } from '@/lib/saveTargetsApi';
 import { LiveBpmn, LiveHeader, LiveTable } from './LiveProcedurePreview';
 import {
     AlertCircle, CheckCircle, Info, ChevronDown, ChevronUp,
-    X, Download, Save, Loader2, Plus, ArrowLeft, Send, Code, RotateCw, Wrench,
+    X, Download, Save, Loader2, Plus, ArrowLeft, Send, Code, RotateCw, Wrench, PenLine,
     PanelLeftOpen, Table2, Workflow, FileText, ZoomIn, ZoomOut, Scan, Minimize2, MoreHorizontal, Shapes, History,
     PanelLeftClose, PanelRightClose, PanelRightOpen, Expand, Shrink, Layers, Trash2, Undo2, Redo2, Columns2, Target,
 } from 'lucide-react';
 import { API_CONFIG } from '@/lib/api-config';
+import { editorHref, viewOfPanel, type PanelView } from '@/lib/procedureViews';
 import { CONVERSATIONS_ENABLED, conversationsApi, ProcedureConflict, type ConversationSource, type StoredProcedure, type WebSearch } from '@/lib/conversationsApi';
 import ConversationPanel, { outputState, toSave, type ConversationOutput } from '@/components/processmate/ConversationPanel';
 import { exportAll, exportOne, type ExportableProcedure, type ExportKind } from '@/lib/procedureExport';
@@ -107,7 +108,8 @@ interface Props {
     /** Fichiers envoyés avec le premier message (déposés sur l'accueil de l'organisation) */
     initialFiles?: File[];
     /** Vue d'ouverture (ex. « analyse » depuis le tableau des irritants) et axe à montrer dans cette vue */
-    initialView?: 'analyse';
+    /** vue demandée par l'adresse (?vue=) */
+    initialView?: PanelView;
     initialAxis?: string;
 }
 
@@ -156,7 +158,7 @@ export default function SttPanel({ workflowId, onBack, currentActorId, fromClini
     const [editorFullscreen, setEditorFullscreen] = useState(false);
     const [paletteOpen, setPaletteOpen] = useState(false);
     // Mise en page : vue de la procédure, assistant repliable et redimensionnable (mémorisés)
-    const [view, setView] = useState<'ensemble' | 'analyse' | 'table' | 'bpmn' | 'fiche'>(initialView ?? 'ensemble');
+    const [view, setView] = useState<'ensemble' | 'analyse' | 'table' | 'bpmn' | 'fiche'>(initialView && initialView !== 'it' ? initialView : initialView === 'it' ? 'bpmn' : 'ensemble');
     // AS IS / TO BE : un même processus en deux versions (procédure ouverte depuis le référentiel)
     const [pair, setPair] = useState<{ asis: DbProcedure; tobe: DbProcedure | null } | null>(null);
     /** version regardée sans être dans le chat (aperçu, avec « Ajouter au chat ») */
@@ -164,7 +166,11 @@ export default function SttPanel({ workflowId, onBack, currentActorId, fromClini
     const [pickerOpen, setPickerOpen] = useState(false);
     const [comparing, setComparing] = useState(false);
     // la vue demandée par l'adresse (?vue=irritants) arrive après le premier affichage
-    useEffect(() => { if (initialView) setView(initialView); }, [initialView]);
+    useEffect(() => {
+        if (!initialView) return;
+        if (initialView === 'it') { pendingItRef.current = true; setView('bpmn'); }  // Vue IT : dès que le logigramme est prêt
+        else setView(initialView);
+    }, [initialView]); // eslint-disable-line react-hooks/exhaustive-deps
     const [hoveredStep, setHoveredStep] = useState<{ id: string; rect: DOMRect } | null>(null);
     const [chatOpen, setChatOpen] = useState(true);
     const [chatActivity, setChatActivity] = useState({ messages: 0, busy: false });
@@ -1805,6 +1811,20 @@ export default function SttPanel({ workflowId, onBack, currentActorId, fromClini
                                         )}
                                     </div>
                                 )}
+                                {(() => {
+                                    // la version affichée telle qu'au référentiel, dans l'éditeur de l'espace de travail, même vue
+                                    const shownId = previewProc?.id ?? (virtualTobe ? pair?.asis.id : activeDbId);
+                                    if (!shownId || guestMode) return null;
+                                    const unsaved = !showingOther && activeInst?.saved_version != null && activeInst.version !== activeInst.saved_version;
+                                    const panelV: PanelView = view === 'bpmn' && viewMode === 'outillage' ? 'it' : view;
+                                    return (
+                                        <a href={editorHref(shownId, viewOfPanel(panelV, comparing))}
+                                            title={`Ouvrir dans l’éditeur de l’espace de travail, même version et même vue${unsaved ? ' (telle qu’au référentiel : les modifications non enregistrées restent dans le chat)' : ''}`}
+                                            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-neutral-300 px-2.5 py-1.5 text-xs font-medium text-neutral-900 hover:bg-neutral-50">
+                                            <PenLine className="w-3.5 h-3.5" />Éditeur
+                                        </a>
+                                    );
+                                })()}
                                 {(() => {
                                     const more = [
                                         ...(instances.length > 0 && !workflowId

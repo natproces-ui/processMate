@@ -20,6 +20,7 @@ import { fetchHome, type HomeData } from '@/lib/homeApi';
 import { CONVERSATIONS_ENABLED, conversationsApi, type ConversationSummary } from '@/lib/conversationsApi';
 import { setPendingTurn } from '@/lib/pendingTurn';
 import StartComposer from '@/components/home/StartComposer';
+import { editorHref } from '@/lib/procedureViews';
 
 export default function EspacePage() {
     return (
@@ -90,7 +91,7 @@ function Espace() {
                         <ul className="mt-2 divide-y divide-neutral-100">
                             {home.taches.prochaines.map(t => (
                                 <li key={t.id}>
-                                    <Link href={t.procedure_id ? `/?procedure=${t.procedure_id}` : '/orchestration?tab=taches'}
+                                    <Link href={t.procedure_id ? editorHref(t.procedure_id) : '/orchestration?tab=taches'}
                                         className="flex items-center gap-2 py-2 text-sm hover:bg-neutral-50">
                                         <span className="min-w-0 flex-1">
                                             <span className="block truncate font-medium text-neutral-900">{t.titre}</span>
@@ -120,7 +121,7 @@ function Espace() {
                         <ul className="mt-2 divide-y divide-neutral-100">
                             {home.procedures.liste.map(pr => (
                                 <li key={pr.id}>
-                                    <Link href={`/?procedure=${pr.id}`} title="Ouvrir dans le chat" className="flex items-center gap-2 py-2 text-sm hover:bg-neutral-50">
+                                    <Link href={editorHref(pr.id)} title="Ouvrir dans l’éditeur" className="flex items-center gap-2 py-2 text-sm hover:bg-neutral-50">
                                         <FileText className="w-4 h-4 shrink-0 text-neutral-400" />
                                         <span className="min-w-0 flex-1 truncate text-neutral-900">{pr.nom}</span>
                                         <span className="shrink-0 rounded bg-neutral-100 px-1.5 py-0.5 text-[11px] font-semibold text-neutral-700"

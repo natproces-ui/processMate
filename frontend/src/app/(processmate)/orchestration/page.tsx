@@ -16,6 +16,7 @@ import { useAuth } from '@/context/AuthContext';
 import { Loader2, CheckCircle2, ArrowLeft } from 'lucide-react';
 import { taxonomyApi } from '@/lib/taxonomyApi';
 import { resolveProcessMateNavigation, processMateHref, LEGACY_TAB_REDIRECTS } from '@/lib/processmate-navigation';
+import { editorHref, type ViewParam } from '@/lib/procedureViews';
 import { CHAT_HOME } from '@/lib/features';
 
 // ─── Skeleton commun ──────────────────────────────────────────
@@ -230,7 +231,8 @@ function ProcessMateInner() {
     const [activeModule, setActiveModule] = useState<ActiveModule>(navigation.module);
 
     const [actors, setActors] = useState<TaskActor[]>([]);
-    const [workspaceProcedureId, setWorkspaceProcedureId] = useState<string | null>(null);
+    const [workspaceProcedureId, setWorkspaceProcedureId] = useState<string | null>(() =>
+        searchParams.get('tab') === 'workspace' ? searchParams.get('procedure') : null);
     const [studioProcedureId, setStudioProcedureId] = useState<string | null>(navigation.procedureId ?? null);
     const [studioReturnContext, setStudioReturnContext] = useState<{ tab: OrchestraTab; procedureId?: string } | null>(() => {
         const returnTab = searchParams.get('returnTab') as OrchestraTab | null;
@@ -290,6 +292,8 @@ function ProcessMateInner() {
         setActiveModule(next.module);
         setActiveTab(next.tab as OrchestraTab);
         if (next.module === 'stt') setStudioProcedureId(next.procedureId ?? null);
+        // lien copié, « Précédent » / « Suivant » : la procédure de l'adresse s'ouvre dans l'éditeur
+        if (next.tab === 'workspace') setWorkspaceProcedureId(searchParams.get('procedure'));
         // Les anciens liens rejoignent les fonctions intégrées du même produit.
         const oldModule = searchParams.get('module');
         const rawTab = searchParams.get('tab');
@@ -313,9 +317,24 @@ function ProcessMateInner() {
         else handleStudioBack();
     };
 
-    const handleOpenProcedureFromTask = (procedureId: string) => {
+    /** Ouvrir une procédure dans l'éditeur de l'espace de travail : une entrée d'historique, « Précédent » ramène à la liste */
+    const openInEditor = (procedureId: string) => {
         setWorkspaceProcedureId(procedureId);
-        handleTabChange('workspace');
+        setActiveModule('orchestration');
+        setActiveTab('workspace');
+        router.push(editorHref(procedureId), { scroll: false });
+    };
+    const handleOpenProcedureFromTask = openInEditor;
+    /** Procédure et vue affichées dans l'éditeur : l'adresse les reflète, sans nouvelle entrée d'historique */
+    const handleEditorChange = (procedureId: string | null, view?: ViewParam) => {
+        const params = new URLSearchParams(window.location.search);
+        if (params.get('tab') !== 'workspace') return;
+        const v = view && view !== 'ensemble' ? view : null;
+        if ((params.get('procedure') || null) === procedureId && (params.get('vue') || null) === (procedureId ? v : null)) return;
+        if (procedureId) params.set('procedure', procedureId); else params.delete('procedure');
+        if (procedureId && v) params.set('vue', v); else params.delete('vue');
+        if (!procedureId) setWorkspaceProcedureId(null);
+        window.history.replaceState(window.history.state, '', `/orchestration?${params.toString()}`);
     };
 
     const handleOpenStudio = (procedureId?: string) => {
@@ -377,10 +396,7 @@ function ProcessMateInner() {
                                 {/* ─ Panneaux principaux (sidebar) ─ */}
                                 <LazyPanel active={activeTab === 'procedures'}>
                                     <ProceduresPanel
-                                        onOpenEditor={pid => {
-                                            setWorkspaceProcedureId(pid);
-                                            handleTabChange('workspace');
-                                        }}
+                                        onOpenEditor={openInEditor}
                                         onOpenTasks={filter => {
                                             setTaskFilterProcIds(filter.procedureIds ?? null);
                                             handleTabChange('taches');
@@ -395,10 +411,7 @@ function ProcessMateInner() {
 
                                 {/* Campagnes : l'écran des procédures attendues (RACI, lancement, propositions du pilote) */}
                                 <LazyPanel active={activeTab === 'campagnes'}>
-                                    <CampaignsPanel onOpenProcedure={pid => {
-                                        setWorkspaceProcedureId(pid);
-                                        handleTabChange('workspace');
-                                    }} />
+                                    <CampaignsPanel onOpenProcedure={openInEditor} />
                                 </LazyPanel>
 
                                 <LazyPanel active={activeTab === 'analyser'}>
@@ -428,9 +441,11 @@ function ProcessMateInner() {
                                 </LazyPanel>
 
                                 <LazyPanel active={activeTab === 'workspace'}>
-                                    <WorkspaceShell openProcedureId={workspaceProcedureId}
+                                    <WorkspaceShell openProcedureId={workspaceProcedureId} openView={searchParams.get('vue')}
                                         onNavigateBack={() => handleTabChange('procedures')}
-                                        onOpenStudio={pid => handleOpenStudio(pid)} />
+                                        onOpenStudio={pid => handleOpenStudio(pid)}
+                                        onOpenHref={href => router.push(href)}
+                                        onEditorChange={handleEditorChange} />
                                 </LazyPanel>
                                 <LazyPanel active={activeTab === 'tableau-de-bord'}><DashboardPanel /></LazyPanel>
                                 <LazyPanel active={activeTab === 'specifications'}><SpecificationsPanel onOpenMockups={() => handleTabChange('mockups')} /></LazyPanel>

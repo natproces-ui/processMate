@@ -12,6 +12,7 @@ import { Procedure } from '@/lib/orchestrationApi';
 import GrapheApplicatifs from '@/components/orchestration/GrapheApplicatifs';
 import GrapheLiaisons from '@/components/orchestration/GrapheLiaisons';
 import ToolDetailPanel from '@/components/orchestration/ToolDetailPanel';
+import { editorHref } from '@/lib/procedureViews';
 
 // ─── Types ────────────────────────────────────────────────────
 
@@ -403,7 +404,7 @@ export default function ApplicatifsPanel() {
     };
 
     const handleOpenStudio = (id: string) => {
-        router.push(`/stt?workflow_id=${id}`);
+        router.push(editorHref(id));  // comme les autres listes : l'éditeur de l'espace de travail
     };
 
     const VIEWS: { id: View; label: string; icon: React.ReactNode }[] = [

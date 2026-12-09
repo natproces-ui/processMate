@@ -10,6 +10,7 @@ import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useAuth } from '@/context/AuthContext';
 import { CONVERSATIONS_ENABLED, conversationsApi, readConversationParam, writeConversationParam } from '@/lib/conversationsApi';
+import { panelView, readViewParam, type PanelView } from '@/lib/procedureViews';
 import { projectsApi, type Project } from '@/lib/projectsApi';
 import { guestStore, GUEST_CONVERSATION_KEY, type GuestConversation } from '@/lib/guestStore';
 import { takePendingTurn } from '@/lib/pendingTurn';
@@ -34,7 +35,7 @@ export default function ChatHome() {
     /** nom de la procédure ouverte depuis le référentiel : le bandeau du haut dit où l'on est */
     const [procedureName, setProcedureName] = useState<string | null>(null);
     /** Vue d'ouverture de cette procédure (?vue=irritants) et axe à montrer (?axe=) */
-    const [procedureView, setProcedureView] = useState<{ view?: 'analyse'; axis?: string }>({});
+    const [procedureView, setProcedureView] = useState<{ view?: PanelView; axis?: string }>({});
     /** Premier message tapé depuis la page d'un projet (?message=), envoyé tout seul */
     const [initialMessage, setInitialMessage] = useState<string | undefined>();
     /** Texte prérempli, non envoyé (?brouillon=) : « Partir de mes sources » depuis l'accueil de l'organisation */
@@ -55,7 +56,8 @@ export default function ChatHome() {
         if (p) setProjectId(p);
         const proc = params.get('procedure');
         if (proc) setProcedureId(proc);
-        if (proc && params.get('vue') === 'irritants') setProcedureView({ view: 'analyse', axis: params.get('axe') || undefined });
+        const vue = readViewParam(params.get('vue'));
+        if (proc && vue) setProcedureView({ view: panelView(vue), axis: params.get('axe') || undefined });
         const bare = [...params.keys()].length === 0;  // avant de retirer les marqueurs ci-dessous
         if (params.has('depart')) {  // premier message saisi sur l'accueil
             const turn = takePendingTurn();
