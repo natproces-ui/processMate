@@ -203,6 +203,9 @@ interface ChatInterfaceProps {
     onArchiveProcedures?: (keys: string[], archived: boolean) => void;
     /** « + » > Joindre une procédure du référentiel (le choix s'ouvre chez l'appelant) */
     onPickProcedure?: () => void;
+    /** le chat a travaillé sur une autre procédure de la conversation que celle affichée (TO BE créé, procédure
+     *  jointe) : rien n'est appliqué à celle affichée, la version du serveur arrive ensuite (onServerProcedures) */
+    onOtherProcedureWorked?: (key: string) => void;
     /** Rouvrir les onglets des procédures générées en rechargeant une conversation */
     restoreGenerated?: boolean;
     /** Refléter la conversation dans l'URL (?c=) — un seul chat par page doit le faire */
@@ -282,6 +285,7 @@ export default function ChatInterface({
     conversationProcedures,
     onArchiveProcedures,
     onPickProcedure,
+    onOtherProcedureWorked,
     activeProcedureKey,
     onTargetProcedure,
     showNewConversation = true,
@@ -631,6 +635,15 @@ export default function ChatInterface({
             updateMsg(msgId, m => ({ ...m, intent: 'explain', content: data.answer || '' }));
             return;
         }
+        // Une autre procédure que celle affichée (TO BE créé par ce tour, procédure jointe absente de l'écran) :
+        // le message le dit, la version du serveur suit en fin de tour ; rien n'est appliqué à celle affichée
+        const other = otherKeyOf(msgId);
+        if (other) {
+            updateMsg(msgId, m => ({ ...m, intent, operationsCount: data.operations_count || 0,
+                content: data.explanation || (intent === 'patch' ? 'Modifications appliquées' : buildAssistantMessage(intent, data.title, data.workflow?.length || 0)) }));
+            onOtherProcedureWorked?.(other);
+            return;
+        }
         // Procédure visée par le message (autre que celle affichée au moment de l'envoi)
         const target = targetRef.current?.msgId === msgId ? targetRef.current : null;
         const baseWorkflow = target?.workflow ?? currentWorkflow;
@@ -675,15 +688,24 @@ export default function ChatInterface({
     // Aperçu d'une procédure écrite en direct : point de retour pris avant la première ligne
     const previewRef = useRef<{ msgId: string; rows: Table1Row[]; checkpoint?: unknown; final?: boolean; isNew?: boolean } | null>(null);
     /** Procédure de la conversation visée par le message en cours (événement target_procedure) */
-    const targetRef = useRef<{ msgId: string; key: string; workflow: Table1Row[] } | null>(null);
+    const targetRef = useRef<{ msgId: string; key: string; workflow: Table1Row[]; foreign?: boolean } | null>(null);
     /** procédure ajoutée au chat par ce tour (TO BE créé) : affichée quand la liste du serveur arrive */
     const focusRef = useRef<string | null>(null);
+    /** Procédure autre que celle affichée sur laquelle travaille ce message : visée mais absente de l'écran, ou
+     *  ajoutée au chat par ce tour (TO BE). Seulement quand le serveur fait foi : sa version arrive en fin de tour. */
+    const otherKeyOf = (msgId: string): string | null => {
+        if (!onServerProcedures) return null;
+        const t = targetRef.current?.msgId === msgId ? targetRef.current : null;
+        if (t?.foreign) return t.key;
+        return focusRef.current;
+    };
 
     // ── Événements du flux ──
     const handleEvent = (msgId: string, ev: any) => {
         const key = (id: string) => `${msgId}:${id}`; // unique dans la conversation (p1 peut revenir à chaque tour)
         switch (ev.type) {
             case 'workflow_preview': {
+                if (otherKeyOf(msgId)) break;  // une autre procédure s'écrit : celle affichée ne bouge pas
                 if (previewRef.current?.msgId !== msgId) {
                     // nouvelle procédure : celle affichée n'est pas touchée, rien à restaurer
                     const isNew = ev.new === true;
@@ -705,6 +727,9 @@ export default function ChatInterface({
                     targetRef.current = { msgId, key: proc.key, workflow: (proc.workflow || []) as Table1Row[] };
                     updateMsg(msgId, m => ({ ...m, targetTitle: proc.title }));
                     onTargetProcedure?.(proc.key);
+                } else if (ev.key && onServerProcedures) {
+                    targetRef.current = { msgId, key: ev.key, workflow: [], foreign: true };
+                    if (ev.title) updateMsg(msgId, m => ({ ...m, targetTitle: ev.title }));
                 }
                 break;
             }

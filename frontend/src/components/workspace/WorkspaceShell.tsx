@@ -33,6 +33,8 @@ import {
   REMARK_TYPE_LABELS, REMARK_TYPE_COLORS, CRITICITE_COLORS,
 } from '@/lib/correctionsApi';
 import { useAuth } from '@/context/AuthContext';
+import type { ChatVersion } from '@/components/processmate/useEditorConversation';
+import { chatHref, readViewParam, type ViewParam } from '@/lib/procedureViews';
 import TaskActionBar from '@/components/orchestration/tasks/TaskActionBar';
 
 const ProcedureEditor = dynamic(
@@ -52,7 +54,7 @@ type WorkspaceTab =
   | { id: 'activity'; type: 'activity' }
   | { id: string; type: 'task'; task: EnrichedTask; mode: TabMode; procedure?: Procedure }
   | { id: string; type: 'campaign'; campaign: Campaign }
-  | { id: string; type: 'editor'; procedureId: string; procedure?: Procedure; procedureName?: string };
+  | { id: string; type: 'editor'; procedureId: string; procedure?: Procedure; procedureName?: string; chatVersion?: ChatVersion };
 
 interface LeftFilter {
   label: string;
@@ -1388,8 +1390,9 @@ function BacklogView({
 // ─── TaskDetailCenter ─────────────────────────────────────────
 
 function TaskDetailCenter({
-  tab, onSwitchToEditor, onSwitchToDetail, onTaskUpdated, currentActor, onOpenProcedure, onOpenInChat,
+  tab, onSwitchToEditor, onSwitchToDetail, onTaskUpdated, currentActor, onOpenProcedure, onOpenInChat, onSaved,
 }: {
+  onSaved?: (procedureId: string) => void;
   tab: WorkspaceTab & { type: 'task' };
   onSwitchToEditor: () => void;
   onSwitchToDetail: () => void;
@@ -1397,7 +1400,7 @@ function TaskDetailCenter({
   currentActor: TaskActor | null;
   /** autre version du même processus (AS IS ou TO BE) : ouverte dans un onglet de l'espace de travail */
   onOpenProcedure?: (procedureId: string) => void;
-  onOpenInChat?: (procedureId: string) => void;
+  onOpenInChat?: (href: string) => void;
 }) {
   const { task, mode, procedure } = tab;
   const [message, setMessage] = useState('');
@@ -1422,7 +1425,7 @@ function TaskDetailCenter({
         </div>
         <div className="flex-1 overflow-hidden">
           <ProcedureEditor key={procedure.id} procedure={procedure} hideHeader
-            onOpenProcedure={onOpenProcedure} onOpenInChat={onOpenInChat} />
+            onOpenProcedure={onOpenProcedure} onOpenInChat={onOpenInChat} onSaved={() => onSaved?.(procedure.id)} />
         </div>
       </div>
     );
@@ -2088,7 +2091,17 @@ function CampaignDetailPanel({
 
 // ─── WorkspaceShell ───────────────────────────────────────────
 
-export default function WorkspaceShell({ openProcedureId, onNavigateBack, onOpenStudio }: { openProcedureId?: string | null; onNavigateBack?: () => void; onOpenStudio?: (procedureId: string) => void }) {
+export default function WorkspaceShell({ openProcedureId, openView, onNavigateBack, onOpenStudio, onOpenHref, onEditorChange }: {
+  openProcedureId?: string | null;
+  /** vue demandée par l'adresse (?vue=) pour la procédure ouverte */
+  openView?: string | null;
+  onNavigateBack?: () => void;
+  onOpenStudio?: (procedureId: string) => void;
+  /** aller à une adresse de l'application (procédure à côté du chat, conversation) */
+  onOpenHref?: (href: string) => void;
+  /** procédure et vue affichées : reflétées dans l'adresse (lien copié = même procédure, même version, même vue) */
+  onEditorChange?: (procedureId: string | null, view?: ViewParam) => void;
+}) {
   const { profile, access } = useAuth();
   const searchParams = useSearchParams();
   const { procedures: storeProcedures, fetchProcedures } = useProceduresStore();
@@ -2103,6 +2116,10 @@ export default function WorkspaceShell({ openProcedureId, onNavigateBack, onOpen
   // ── Tabs ──────────────────────────────────────────────────────
   const [tabs, setTabs]           = useState<WorkspaceTab[]>([{ id: 'backlog', type: 'backlog' }]);
   const [activeTabId, setActiveTabId] = useState<string>('backlog');
+  /** vue ouverte dans chaque onglet d'éditeur (par procédure) : gardée en changeant d'onglet et dans l'adresse */
+  const [editorViews, setEditorViews] = useState<Record<string, ViewParam>>(() => {
+    const v = readViewParam(openView); return openProcedureId && v ? { [openProcedureId]: v } : {};
+  });
 
   // ── Left filter ───────────────────────────────────────────────
   const [leftFilter, setLeftFilter] = useState<LeftFilter | null>(null);
@@ -2259,9 +2276,19 @@ export default function WorkspaceShell({ openProcedureId, onNavigateBack, onOpen
 
   useEffect(() => { loadMyTasks(); }, [loadMyTasks]);
 
+  // ── Procédure et vue affichées : l'adresse les reflète ──────────
+  const onEditorChangeRef = useRef(onEditorChange); onEditorChangeRef.current = onEditorChange;
+  useEffect(() => {
+    const t = tabs.find(x => x.id === activeTabId);
+    if (t?.type === 'editor') onEditorChangeRef.current?.(t.procedureId, editorViews[t.procedureId]);
+    else onEditorChangeRef.current?.(null);
+  }, [activeTabId, editorViews]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // ── Handle openProcedureId prop ───────────────────────────────
   useEffect(() => {
     if (!openProcedureId) return;
+    const v = readViewParam(openView);
+    if (v) setEditorViews(prev => prev[openProcedureId] === v ? prev : { ...prev, [openProcedureId]: v });
     const tabId = `editor-${openProcedureId}`;
     if (tabs.some(t => t.id === tabId)) { setActiveTabId(tabId); return; }
     orchestrationApi.getProcedure(openProcedureId).then(res => {
@@ -2365,16 +2392,30 @@ export default function WorkspaceShell({ openProcedureId, onNavigateBack, onOpen
     openCampaignTab(campaign);
   }, [openCampaignTab]);
 
-  const openEditorTab = useCallback(async (procedureId: string) => {
+  const openEditorTab = useCallback(async (procedureId: string, chatVersion?: ChatVersion) => {
     const tabId = `editor-${procedureId}`;
     const proc = await loadProc(procedureId);
     if (!proc) return;
     setTabs(prev => {
-      if (prev.some(t => t.id === tabId)) return prev;
-      return [...prev.filter(t => t.type !== 'campaign'), { id: tabId, type: 'editor', procedureId, procedure: proc, procedureName: proc.nom }];
+      // déjà ouvert : la version du chat à relire, s'il y en a une, remplace ce qu'il affichait
+      if (prev.some(t => t.id === tabId)) return chatVersion ? prev.map(t => t.id === tabId && t.type === 'editor' ? { ...t, chatVersion } : t) : prev;
+      return [...prev.filter(t => t.type !== 'campaign'), { id: tabId, type: 'editor', procedureId, procedure: proc, procedureName: proc.nom, chatVersion }];
     });
     setActiveTabId(tabId);
   }, [loadProc]);
+
+  /** Enregistrée au référentiel : chaque onglet qui l'affiche reprend la procédure à jour (pas l'état de l'ouverture) */
+  const refreshProcedure = useCallback(async (procedureId: string) => {
+    const res = await orchestrationApi.getProcedure(procedureId).catch(() => null);
+    if (!res) return;
+    const proc = res.procedure;
+    setProcCache(prev => ({ ...prev, [procedureId]: proc }));
+    setTabs(prev => prev.map(t => {
+      if (t.type === 'editor' && t.procedureId === procedureId) return { ...t, procedure: proc, procedureName: proc.nom, chatVersion: undefined };
+      if (t.type === 'task' && t.procedure?.id === procedureId) return { ...t, procedure: proc };
+      return t;
+    }));
+  }, []);
 
   const closeTab = useCallback((tabId: string) => {
     if (tabId === 'backlog' || tabId === 'activity') return;
@@ -2508,8 +2549,9 @@ export default function WorkspaceShell({ openProcedureId, onNavigateBack, onOpen
         )}
         <PenLine className="w-4 h-4 text-blue-500 shrink-0" />
         <span className="text-sm font-semibold text-gray-700 flex-1 truncate">{activeTab.procedureName ?? activeTab.procedureId}</span>
-        {onOpenStudio && (
-          <button type="button" onClick={() => onOpenStudio(activeTab.procedureId)}
+        {(onOpenHref || onOpenStudio) && (
+          <button type="button" title="La même procédure, dans la même vue, à côté du chat"
+            onClick={() => onOpenHref ? onOpenHref(chatHref(activeTab.procedureId, editorViews[activeTab.procedureId])) : onOpenStudio?.(activeTab.procedureId)}
             className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-neutral-900 hover:bg-neutral-700 rounded-lg transition-colors shrink-0 ml-2">
             <MessageSquare className="w-3.5 h-3.5" /> Ouvrir dans le chat
           </button>
@@ -2640,7 +2682,8 @@ export default function WorkspaceShell({ openProcedureId, onNavigateBack, onOpen
               onTaskUpdated={updateActiveTask}
               currentActor={currentActor}
               onOpenProcedure={openEditorTab}
-              onOpenInChat={onOpenStudio}
+              onOpenInChat={onOpenHref}
+              onSaved={refreshProcedure}
             />
           )}
           {activeTab.type === 'campaign' && (
@@ -2663,8 +2706,12 @@ export default function WorkspaceShell({ openProcedureId, onNavigateBack, onOpen
           )}
           {activeTab.type === 'editor' && (
             activeTab.procedure
-              ? <ProcedureEditor key={activeTab.procedureId} procedure={activeTab.procedure} hideHeader
-                  onOpenProcedure={openEditorTab} onOpenInChat={onOpenStudio} />
+              ? <ProcedureEditor key={`${activeTab.procedureId}:${activeTab.chatVersion?.version ?? ''}`} procedure={activeTab.procedure} hideHeader
+                  chatVersion={activeTab.chatVersion}
+                  onOpenProcedure={openEditorTab} onOpenInChat={onOpenHref}
+                  onSaved={() => void refreshProcedure(activeTab.procedureId)}
+                  initialView={editorViews[activeTab.procedureId]}
+                  onViewChange={v => setEditorViews(prev => prev[activeTab.procedureId] === v ? prev : { ...prev, [activeTab.procedureId]: v })} />
               : <div className="flex items-center justify-center h-full bg-gray-50"><Loader2 className="w-5 h-5 animate-spin text-blue-400" /></div>
           )}
         </div>

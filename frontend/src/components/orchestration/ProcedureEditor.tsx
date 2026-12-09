@@ -17,6 +17,10 @@ import ProcedureOverview from '@/components/processmate/ProcedureOverview';
 import ProcedureAnalysis from '@/components/processmate/ProcedureAnalysis';
 import ProcedureCompare, { diffVersions } from '@/components/processmate/ProcedureCompare';
 import { VersionSwitch, compareSideFromProcedure, useProcedurePair, type VersionSide } from '@/components/processmate/procedureVersions';
+import { useEditorConversation, markChatVersionSaved, contentKey, type ChatVersion, type EditorContent } from '@/components/processmate/useEditorConversation';
+import ReferentialPicker from '@/components/processmate/ReferentialPicker';
+import { PaneHandle, usePaneWidth } from '@/components/shared/PaneSplit';
+import { chatHref, readViewParam, type ViewParam } from '@/lib/procedureViews';
 import ChatInterface from '@/components/ChatInterface';
 import SaveToBiblioModal from '@/components/SaveToBiblioModal';
 import { Procedure } from '@/lib/orchestrationApi';
@@ -91,33 +95,53 @@ function emptyEnrichment(id: string): TaskEnrichment {
 interface Props {
     procedure: Procedure;
     hideHeader?: boolean;
-    /** ouvrir une autre version du même processus (AS IS ou TO BE) dans l'espace de travail */
-    onOpenProcedure?: (procedureId: string) => void;
-    /** ouvrir cette procédure à côté du chat (même version) */
-    onOpenInChat?: (procedureId: string) => void;
+    /** ouvrir une autre procédure (l'autre version du même processus, une procédure du chat) dans l'espace de
+     *  travail ; avec la version laissée par le chat quand elle n'est pas encore enregistrée */
+    onOpenProcedure?: (procedureId: string, chatVersion?: ChatVersion) => void;
+    /** ouvrir cette procédure à côté du chat, dans la même vue (et la même conversation si elle existe) */
+    onOpenInChat?: (href: string) => void;
+    /** version laissée par le chat, pas encore enregistrée : affichée à la place du référentiel, à relire */
+    chatVersion?: ChatVersion;
+    /** enregistrée au référentiel : l'espace de travail relit la procédure */
+    onSaved?: () => void;
+    /** vue ouverte (adresse ?vue=), et changement de vue à refléter dans l'adresse */
+    initialView?: string | null;
+    onViewChange?: (view: ViewParam) => void;
 }
 
-export default function ProcedureEditor({ procedure, hideHeader, onOpenProcedure, onOpenInChat }: Props) {
+/** Vue de l'adresse ↔ rubrique de l'éditeur */
+const SECTION_OF: Partial<Record<ViewParam, string>> = { logigramme: 'diagramme', irritants: 'analyse', applicatifs: 'outils' };
+const VIEW_OF: Record<string, ViewParam> = { diagramme: 'logigramme', analyse: 'irritants', outils: 'applicatifs' };
+
+const enrichmentsMap = (raw: Record<string, unknown> | null | undefined) => {
+    const map = new Map<string, TaskEnrichment>();
+    Object.entries(raw || {}).forEach(([id, enr]) => { if (id !== '__bpmn_xml__') map.set(id, enr as TaskEnrichment); });
+    return map;
+};
+
+export default function ProcedureEditor({ procedure, hideHeader, onOpenProcedure, onOpenInChat, chatVersion, onSaved, initialView, onViewChange }: Props) {
 
     // ─── Données ──────────────────────────────────────────────
-    const [data, setData] = useState<Table1Row[]>(() => (procedure as any).workflow_json || []);
-    const [enrichments, setEnrichments] = useState<Map<string, TaskEnrichment>>(() => {
-        const map = new Map<string, TaskEnrichment>();
-        const raw = (procedure as any).enrichments_json || {};
-        Object.entries(raw).forEach(([id, enr]: [string, any]) => {
-            if (id !== '__bpmn_xml__') map.set(id, enr);
-        });
-        return map;
-    });
-    const savedBpmnXml = ((procedure as any).enrichments_json?.__bpmn_xml__ as string) || null;
+    // la version laissée par le chat, s'il y en a une à relire ; sinon le référentiel
+    const [data, setData] = useState<Table1Row[]>(() => ((chatVersion?.workflow ?? (procedure as any).workflow_json) || []) as Table1Row[]);
+    const [enrichments, setEnrichments] = useState<Map<string, TaskEnrichment>>(() =>
+        enrichmentsMap(chatVersion ? chatVersion.enrichments : (procedure as any).enrichments_json));
+    const savedBpmnXml = (chatVersion ? chatVersion.bpmnXml : ((procedure as any).enrichments_json?.__bpmn_xml__ as string)) || null;
     const [meta, setMeta] = useState<ExtendedMeta>(() =>
-        readMeta((procedure.metadata || {}) as Record<string, unknown>)
+        readMeta(((chatVersion?.procedureMetadata ?? procedure.metadata) || {}) as Record<string, unknown>)
     );
+    /** version du chat affichée, pas encore enregistrée au référentiel */
+    const [chatPending, setChatPending] = useState(!!chatVersion);
     const [bpmnXml, setBpmnXml] = useState<string | null>(null);
     const [title] = useState(procedure.nom);
 
     // ─── UI ───────────────────────────────────────────────────
-    const [activeSection, setActiveSection] = useState<Section>('ensemble');
+    const [activeSection, setActiveSection] = useState<Section>(() => {
+        const v = readViewParam(initialView);
+        return (v ? (SECTION_OF[v] ?? v) : 'ensemble') as Section;
+    });
+    const onViewChangeRef = useRef(onViewChange); onViewChangeRef.current = onViewChange;
+    useEffect(() => { onViewChangeRef.current?.(VIEW_OF[activeSection] ?? (activeSection as ViewParam)); }, [activeSection]);
     // section quittée pour « Comparer » : on y revient en fermant la comparaison
     const beforeCompare = useRef<Section>('ensemble');
     const [chatOpen, setChatOpen] = useState(false);
@@ -251,6 +275,46 @@ export default function ProcedureEditor({ procedure, hideHeader, onOpenProcedure
         if (side === 'tobe' && activeSection === 'analyse') setActiveSection('ensemble');
     }, [side, activeSection]);
 
+    // ─── Le chat de l'éditeur : même modèle que le panneau à côté du chat ──
+    const contentOf = (d: Table1Row[], e: Map<string, TaskEnrichment>, m: ExtendedMeta, xml: string | null): EditorContent => ({
+        title, workflow: d, enrichments: Object.fromEntries(e),
+        procedureMetadata: { ...m, nom: title, regles_gestion: m.regles_gestion.join('\n') } as Record<string, unknown>, bpmnXml: xml,
+    });
+    /** contenu au référentiel (au chargement, puis à chaque enregistrement) : ce qui distingue l'inenregistré */
+    const savedKeyRef = useRef(contentKey({ workflow: (procedure as any).workflow_json || [], enrichments: Object.fromEntries(enrichmentsMap((procedure as any).enrichments_json)) }));
+    const conv = useEditorConversation(procedure.id,
+        () => contentOf(data, enrichments, meta, bpmnXml),
+        () => contentKey(contentOf(data, enrichments, meta, bpmnXml)) !== savedKeyRef.current);
+    const activeKeyRef = useRef(conv.activeKey); activeKeyRef.current = conv.activeKey;
+    const [pickerOpen, setPickerOpen] = useState(false);
+    const [chatW, setChatW] = usePaneWidth('pm-editor-chat', 420, 320, 720);
+    /** après un enregistrement au référentiel : la conversation et l'espace de travail le savent */
+    const afterSave = (saved: EditorContent) => {
+        savedKeyRef.current = contentKey(saved);
+        if (chatPending && chatVersion) { void markChatVersionSaved(chatVersion, saved, procedure.id); setChatPending(false); }
+        void conv.markSaved();
+        onSaved?.();
+    };
+    // le chat vient de créer le TO BE : le sélecteur AS IS | TO BE le montre
+    useEffect(() => { if (conv.worked) void reloadPair(); }, [conv.worked]); // eslint-disable-line react-hooks/exhaustive-deps
+    /** ouvrir une procédure du chat (TO BE créé, procédure jointe) dans son onglet, avec la version du chat à relire */
+    const openChatProcedure = (key: string) => {
+        if (key === conv.activeKey) return;
+        const p = conv.chatProcedures.find(x => x.key === key) ?? (conv.worked?.key === key ? conv.worked : null);
+        if (!p) return;
+        if (p.workflow_db_id) onOpenProcedure?.(p.workflow_db_id, conv.chatVersionOf(p) ?? undefined);
+        else if (conv.conversationId) onOpenInChat?.(`/?c=${encodeURIComponent(conv.conversationId)}`);
+        if (conv.worked?.key === key) conv.dismissWorked();
+    };
+    const backToReferential = () => {
+        const d = ((procedure as any).workflow_json || []) as Table1Row[];
+        const e = enrichmentsMap((procedure as any).enrichments_json);
+        const m = readMeta((procedure.metadata || {}) as Record<string, unknown>);
+        const xml = ((procedure as any).enrichments_json?.__bpmn_xml__ as string) || (d.length ? generateBPMNSimple(d, title) : null);
+        setData(d); setDraftData(d); setEnrichments(e); setDraftEnrichments(e); setMeta(m); setDraftMeta(m); setBpmnXml(xml);
+        setChatPending(false);
+    };
+
     // ─── Persistance centrale ─────────────────────────────────
     const saveToDb = useCallback(async (
         d: Table1Row[],
@@ -271,6 +335,7 @@ export default function ProcedureEditor({ procedure, hideHeader, onOpenProcedure
                 currentXml,
             );
             setAiChangesDismissed(true);
+            afterSave(contentOf(d, e, m, currentXml));
         } catch (err: any) {
             showError(`Erreur : ${err.message}`);
             throw err;
@@ -329,6 +394,7 @@ export default function ProcedureEditor({ procedure, hideHeader, onOpenProcedure
                 procedure.id, saveRows as unknown[], enrichObj, { ...meta, nom: title, recent_ai_changes: null }, xmlToSave,
             );
             setAiChangesDismissed(true);
+            afterSave(contentOf(saveRows, saveEnrichments, meta, xmlToSave));
             setEditingDiagramme(false);
             showSuccess('Diagramme enregistré');
         } catch (err: any) { showError(`Erreur : ${err.message}`); }
@@ -455,6 +521,7 @@ export default function ProcedureEditor({ procedure, hideHeader, onOpenProcedure
                 { ...meta, nom, category, recent_ai_changes: null },
             );
             setAiChangesDismissed(true);
+            afterSave(contentOf(data, enrichments, meta, bpmnXml));
             showSuccess('Procédure sauvegardée');
         } catch (err: any) {
             showError(`Erreur : ${err.message}`);
@@ -507,7 +574,8 @@ export default function ProcedureEditor({ procedure, hideHeader, onOpenProcedure
     // faits directement dans l'éditeur BPMN sont donc réinitialisés à chaque modif chat.
     // Procédure réécrite depuis le chat : les étapes s'affichent pendant l'écriture (aperçu,
     // jamais enregistré : le brouillon n'est mis à jour qu'avec la version finale)
-    const handleWorkflowPreview = useCallback((rows: Table1Row[]) => {
+    const handleWorkflowPreview = useCallback((rows: Table1Row[], opts?: { isNew?: boolean; procedureKey?: string }) => {
+        if (opts?.isNew || (opts?.procedureKey && opts.procedureKey !== activeKeyRef.current)) return; // une autre procédure
         if (rows.length === 0) return; // abandon : le chat restaure le point de retour
         setData(rows);
         try {
@@ -522,7 +590,11 @@ export default function ProcedureEditor({ procedure, hideHeader, onOpenProcedure
         _: string,
         newEnrichments: Map<string, TaskEnrichment>,
         procedureMetadata?: any,
+        options?: { isNew?: boolean; procedureKey?: string },
     ) => {
+        // une nouvelle procédure, ou une autre procédure du chat : jamais écrite dans celle de l'éditeur
+        // (elle apparaît dans le chat, et s'ouvre dans son onglet)
+        if (options?.isNew || (options?.procedureKey && options.procedureKey !== activeKeyRef.current)) return;
         // Libellés seulement : le diagramme existant est modifié sur place (positions conservées)
         const diff = diffWorkflows(data, workflow);
         let xml: string | null = BPMN_PRESERVE_LAYOUT && bpmnXml && isLabelOnly(diff) ? applyLabelChanges(bpmnXml, diff) : null;
@@ -670,6 +742,11 @@ export default function ProcedureEditor({ procedure, hideHeader, onOpenProcedure
                         ))}
                     </div>
                     <div className="flex shrink-0 items-center gap-2 py-1.5">
+                        <button type="button" onClick={() => setChatOpen(o => !o)} aria-pressed={chatOpen}
+                            title={chatOpen ? 'Masquer le chat' : 'Travailler cette procédure avec l’assistant, à côté'}
+                            className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium whitespace-nowrap ${chatOpen ? 'border-petrole bg-petrole-tint text-petrole' : 'border-slate-200 text-slate-700 hover:bg-slate-50'}`}>
+                            <MessageSquare className="w-3.5 h-3.5" />Chat
+                        </button>
                         {pair && <VersionSwitch pair={pair} side={tobeMissing ? 'tobe' : side} onSelect={selectVersion} />}
                         {pair?.tobe && !tobeMissing && (
                             <button type="button" onClick={toggleCompare} aria-pressed={activeSection === 'comparer'}
@@ -699,31 +776,54 @@ export default function ProcedureEditor({ procedure, hideHeader, onOpenProcedure
                 </div>
             </div>
 
+            <div className="flex min-h-0 flex-1">
             {/* Contenu scrollable */}
-            <div className="flex-1 overflow-y-auto p-6 space-y-4">
+            <div className="min-w-0 flex-1 overflow-y-auto p-6 space-y-4">
 
-                {/* Chat */}
-                {/* Monté dès la première ouverture puis seulement masqué : la conversation survit au masquage */}
-                {chatMounted && (
-                    <div hidden={!chatOpen}>
-                        <ChatInterface
-                            currentWorkflow={data}
-                            currentEnrichments={enrichments}
-                            currentProcedureMetadata={meta}
-                            onWorkflowGenerated={handleWorkflowFromChat}
-                            onWorkflowPreview={handleWorkflowPreview}
-                            onError={showError}
-                            onSuccess={showSuccess}
-                            procedureId={procedure?.id}
-                            restoreGenerated={false}
-                            insertText={chatText}
-                            onCheckpoint={takeSnapshot}
-                            onRestore={restoreSnapshot}
-                            onAgentOpenPoint={point => updateOpenPoints([...openPoints, point as unknown as OpenPoint])}
-                            onAgentAnswerPoint={(id, answer) => updateOpenPoints(openPoints.map(p => p.id === id ? { ...p, statut: 'repondu', reponse: answer } : p))}
-                        />
+                {/* Version laissée par le chat, pas encore au référentiel */}
+                {chatPending && chatVersion && (
+                    <div className="rounded-xl border border-petrole/30 bg-petrole-tint px-4 py-3">
+                        <p className="text-sm font-semibold text-slate-900">Version modifiée par le chat, pas encore enregistrée au référentiel.</p>
+                        <p className="mt-0.5 text-xs leading-relaxed text-slate-700">
+                            Relisez-la (Vue d’ensemble, Tableau, Logigramme), retouchez-la si besoin, puis enregistrez-la. Le référentiel reste inchangé d’ici là.
+                        </p>
+                        <div className="mt-2.5 flex flex-wrap gap-2">
+                            <button type="button" disabled={saving}
+                                onClick={() => { void saveToDb(data, enrichments, meta, bpmnXml).then(() => showSuccess('Version du chat enregistrée au référentiel')).catch(() => { /* erreur affichée */ }); }}
+                                className="flex items-center gap-1.5 rounded-lg bg-petrole px-3 py-1.5 text-xs font-medium text-white hover:opacity-90 disabled:opacity-50">
+                                {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}Enregistrer au référentiel
+                            </button>
+                            <button type="button" onClick={backToReferential}
+                                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50">
+                                Revenir au référentiel
+                            </button>
+                        </div>
                     </div>
                 )}
+
+                {/* Le chat a créé ou modifié une autre procédure (le TO BE) : on le dit, on l'ouvre dans son onglet */}
+                {conv.worked && (() => {
+                    const w = conv.worked;
+                    const tobe = (w.procedureMetadata as Record<string, unknown> | null | undefined)?.asis_id === procedure.id;
+                    const name = tobe ? 'le TO BE' : `« ${w.title} »`;
+                    const changed = !!conv.chatVersionOf(w) || !w.workflow_db_id;
+                    return (
+                        <div className="flex flex-wrap items-center gap-3 rounded-xl border border-petrole/30 bg-petrole-tint px-4 py-3">
+                            <p className="min-w-0 flex-1 text-sm text-slate-800">
+                                {changed
+                                    ? <>Le chat a modifié {name}. Ses modifications sont dans la conversation : ouvrez-le pour les relire et les enregistrer.</>
+                                    : <>Le chat a ajouté {name} à la conversation{tobe ? ', à partir de cet AS IS' : ''}.</>}
+                            </p>
+                            <button type="button" onClick={() => openChatProcedure(w.key)}
+                                className="rounded-lg bg-petrole px-3 py-1.5 text-xs font-medium text-white hover:opacity-90">
+                                {w.workflow_db_id ? `Ouvrir ${tobe ? 'le TO BE' : 'la procédure'}` : 'Ouvrir à côté du chat'}
+                            </button>
+                            <button type="button" onClick={conv.dismissWorked} aria-label="Fermer" className="rounded p-1 text-slate-500 hover:bg-white/60">
+                                <X className="h-3.5 w-3.5" />
+                            </button>
+                        </div>
+                    );
+                })()}
 
                 {/* TO BE pas encore créé : on le dit, la version affichée reste l'AS IS */}
                 {tobeMissing && pair && (
@@ -739,7 +839,7 @@ export default function ProcedureEditor({ procedure, hideHeader, onOpenProcedure
                                 {creatingTobe && <Loader2 className="h-3.5 w-3.5 animate-spin" />}Créer le TO BE
                             </button>
                             {onOpenInChat && (
-                                <button type="button" onClick={() => onOpenInChat(pair.asis.id)}
+                                <button type="button" onClick={() => onOpenInChat(chatHref(pair.asis.id, undefined, conv.conversationId))}
                                     className="rounded-lg border border-petrole bg-white px-3 py-1.5 text-xs font-medium text-petrole hover:bg-petrole-tint">
                                     Ouvrir à côté du chat
                                 </button>
@@ -1292,6 +1392,39 @@ export default function ProcedureEditor({ procedure, hideHeader, onOpenProcedure
                         </div>
                     </div>
                 )}
+            </div>
+
+            {/* Chat à côté : monté dès la première ouverture puis seulement masqué, la conversation survit au masquage */}
+            {chatMounted && chatOpen && <PaneHandle width={chatW} setWidth={setChatW} grows={-1} initial={420} label="Largeur du chat" />}
+            {chatMounted && (
+                <aside hidden={!chatOpen} aria-label="Chat" style={{ width: chatW }} className="flex min-h-0 shrink-0 flex-col border-l border-slate-200 bg-white">
+                    <ChatInterface
+                        variant="sidebar"
+                        onCollapse={() => setChatOpen(false)}
+                        currentWorkflow={data}
+                        currentEnrichments={enrichments}
+                        currentProcedureMetadata={meta}
+                        onWorkflowGenerated={handleWorkflowFromChat}
+                        onWorkflowPreview={handleWorkflowPreview}
+                        onError={showError}
+                        onSuccess={showSuccess}
+                        procedureId={procedure?.id}
+                        restoreGenerated={false}
+                        insertText={chatText}
+                        onCheckpoint={takeSnapshot}
+                        onRestore={restoreSnapshot}
+                        onAgentOpenPoint={point => updateOpenPoints([...openPoints, point as unknown as OpenPoint])}
+                        onAgentAnswerPoint={(id, answer) => updateOpenPoints(openPoints.map(p => p.id === id ? { ...p, statut: 'repondu', reponse: answer } : p))}
+                        conversationProcedures={conv.chatProcedures}
+                        activeProcedureKey={conv.activeKey}
+                        onSelectProcedure={openChatProcedure}
+                        onPickProcedure={() => setPickerOpen(true)}
+                        {...conv.chatProps}
+                    />
+                </aside>
+            )}
+            <ReferentialPicker open={pickerOpen} onClose={() => setPickerOpen(false)} inChat={conv.inChat}
+                onPick={async id => { try { await conv.attach(id); } catch (e) { showError(e instanceof Error ? e.message : 'Procédure non jointe'); } }} />
             </div>
 
             {/* Modale sauvegarde */}
