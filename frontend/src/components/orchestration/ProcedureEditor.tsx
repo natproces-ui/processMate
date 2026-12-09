@@ -10,6 +10,9 @@ import type { Table1Row } from '@/logic/types';
 import { TaskEnrichment, DEFAULT_PROCESS_METADATA, mergeEnrichments, mergeProcedureMetadata } from '@/logic/bpmnTypes';
 import type { BpmnEditorHandle } from '@/components/new-way/BpmnEditor';
 import DocumentExportPanel from '@/components/DocumentExportPanel';
+import ProcessTable from '@/components/ProcessTable';
+import ProcedureItView from '@/components/processmate/ProcedureItView';
+import { diagramPng } from '@/lib/procedureExport';
 import ProcedureOverview from '@/components/processmate/ProcedureOverview';
 import ProcedureAnalysis from '@/components/processmate/ProcedureAnalysis';
 import ProcedureCompare, { diffVersions } from '@/components/processmate/ProcedureCompare';
@@ -34,7 +37,7 @@ import { diffWorkflows, isEmptyDiff, isLabelOnly } from '@/logic/workflowDiff';
 import {
     Download, Save, Maximize2, X, MessageSquare,
     CheckCircle, AlertCircle, Loader2,
-    Edit2, Check, FileText, Settings2, GitBranch, AlignLeft, Wrench, RotateCw, Link2, Play, History, Columns2, Target,
+    Edit2, Check, Settings2, RotateCw, Play, History, Columns2,
 } from 'lucide-react';
 
 const BpmnEditor = dynamic(() => import('@/components/new-way/BpmnEditor'), {
@@ -51,7 +54,7 @@ const BpmnEditor = dynamic(() => import('@/components/new-way/BpmnEditor'), {
 
 // ─── Types ────────────────────────────────────────────────────
 
-type Section = 'ensemble' | 'caracteristiques' | 'qualite' | 'diagramme' | 'descriptions' | 'outils' | 'liens' | 'analyse' | 'comparer';
+type Section = 'ensemble' | 'tableau' | 'it' | 'fiche' | 'caracteristiques' | 'qualite' | 'diagramme' | 'descriptions' | 'outils' | 'liens' | 'analyse' | 'comparer';
 
 interface ExtendedMeta {
     objet: string;
@@ -132,6 +135,7 @@ export default function ProcedureEditor({ procedure, hideHeader, onOpenProcedure
     const [chatText, setChatText] = useState<{ id: number; text: string }>();
 
     // ─── Modes édition ────────────────────────────────────────
+    const [editingTableau, setEditingTableau] = useState(false);
     const [editingCaract, setEditingCaract] = useState(false);
     const [editingQualite, setEditingQualite] = useState(false);
     const [editingDiagramme, setEditingDiagramme] = useState(false);
@@ -252,10 +256,11 @@ export default function ProcedureEditor({ procedure, hideHeader, onOpenProcedure
         d: Table1Row[],
         e: Map<string, TaskEnrichment>,
         m: ExtendedMeta,
+        xml?: string | null,
     ) => {
         setSaving(true);
         try {
-            const currentXml = await editorRef.current?.saveXml() ?? bpmnXml ?? null;
+            const currentXml = xml !== undefined ? xml : (await editorRef.current?.saveXml() ?? bpmnXml ?? null);
             const enrichObj: Record<string, unknown> = {};
             e.forEach((v, k) => { enrichObj[k] = v; });
             await orchestrationApi.saveWorkflowData(
@@ -327,6 +332,26 @@ export default function ProcedureEditor({ procedure, hideHeader, onOpenProcedure
             setEditingDiagramme(false);
             showSuccess('Diagramme enregistré');
         } catch (err: any) { showError(`Erreur : ${err.message}`); }
+    };
+
+    // Tableau : les étapes changent, le logigramme suit (libellés seuls : mise en page conservée)
+    const handleSaveTableau = async () => {
+        const diff = diffWorkflows(data, draftData);
+        let xml: string | null = isEmptyDiff(diff) ? bpmnXml
+            : BPMN_PRESERVE_LAYOUT && bpmnXml && isLabelOnly(diff) ? applyLabelChanges(bpmnXml, diff) : null;
+        const relaid = BPMN_PRESERVE_LAYOUT && !xml && !!bpmnXml;
+        if (!xml && draftData.length > 0) {
+            try { xml = generateBPMNSimple(draftData, title); }
+            catch (err: any) { showError(`Logigramme impossible à dessiner : ${err.message || 'erreur inconnue'}. Vérifiez les sorties des étapes.`); return; }
+        }
+        try {
+            await saveToDb(draftData, draftEnrichments, meta, xml);
+            setData(draftData);
+            setEnrichments(draftEnrichments);
+            setBpmnXml(xml);
+            setEditingTableau(false);
+            showSuccess(relaid ? 'Tableau enregistré. Le logigramme a été redessiné : sa mise en page manuelle est réinitialisée.' : 'Tableau enregistré');
+        } catch { /* handled */ }
     };
 
     const handleSaveDescriptions = async () => {
@@ -440,7 +465,16 @@ export default function ProcedureEditor({ procedure, hideHeader, onOpenProcedure
     }, [data, enrichments, meta, procedure]);
 
     const captureBpmnDiagram = useCallback(async (): Promise<string | null> => {
-        if (!editorRef.current) return null;
+        if (!editorRef.current) {
+            try {
+                const png = await diagramPng({ title, workflow: data, enrichments, bpmnXml });
+                return await new Promise<string | null>(resolve => {
+                    const r = new FileReader();
+                    r.onload = () => resolve(String(r.result)); r.onerror = () => resolve(null);
+                    r.readAsDataURL(png);
+                });
+            } catch { return null; }
+        }
         try {
             const svg = await editorRef.current.saveSvg();
             if (!svg) return null;
@@ -465,7 +499,7 @@ export default function ProcedureEditor({ procedure, hideHeader, onOpenProcedure
                 img.src = url;
             });
         } catch { return null; }
-    }, []);
+    }, [title, data, enrichments, bpmnXml]);
 
     // Régénère le diagramme BPMN à partir du workflow reçu du chat au lieu de le
     // détruire (bpmnXml: null) — évite d'obliger un clic manuel sur "Générer le diagramme".
@@ -544,16 +578,25 @@ export default function ProcedureEditor({ procedure, hideHeader, onOpenProcedure
     };
 
     // ─── Config sections ──────────────────────────────────────
-    const SECTIONS: { id: Section; label: string; icon: React.ReactNode }[] = [
-        { id: 'ensemble', label: 'Vue d’ensemble', icon: <Columns2 className="w-3.5 h-3.5" /> },
-        { id: 'caracteristiques', label: 'Caractéristiques', icon: <FileText className="w-3.5 h-3.5" /> },
-        { id: 'qualite', label: 'Qualité', icon: <Settings2 className="w-3.5 h-3.5" /> },
-        { id: 'diagramme', label: 'Diagramme', icon: <GitBranch className="w-3.5 h-3.5" /> },
-        { id: 'descriptions', label: 'Descriptions', icon: <AlignLeft className="w-3.5 h-3.5" /> },
-        { id: 'outils', label: 'Applicatifs', icon: <Wrench className="w-3.5 h-3.5" /> },
-        { id: 'liens', label: 'Liens', icon: <Link2 className="w-3.5 h-3.5" /> },
-        ...(side === 'asis' ? [{ id: 'analyse' as Section, label: 'Irritants et pistes', icon: <Target className="w-3.5 h-3.5" /> }] : []),
+    /** les vues de la procédure : mêmes vues, mêmes mots et même ordre que le panneau à côté du chat */
+    const VIEWS: { id: Section; label: string; title?: string }[] = [
+        { id: 'ensemble', label: 'Vue d’ensemble', title: 'Le logigramme et le détail de chaque étape côte à côte' },
+        { id: 'tableau', label: 'Tableau' },
+        { id: 'diagramme', label: 'Logigramme' },
+        { id: 'it', label: 'Vue IT', title: 'Le logigramme vu par les applicatifs utilisés à chaque étape' },
+        { id: 'fiche', label: 'Fiche & export' },
+        ...(side === 'asis' ? [{ id: 'analyse' as Section, label: 'Irritants et pistes', title: 'Les défaillances par axe de transformation et les pistes, reliées aux étapes du logigramme' }] : []),
     ];
+    /** les rubriques que seul l'éditeur fait compléter */
+    const DETAILS: { id: Section; label: string }[] = [
+        { id: 'caracteristiques', label: 'Caractéristiques' },
+        { id: 'qualite', label: 'Qualité' },
+        { id: 'descriptions', label: 'Descriptions' },
+        { id: 'outils', label: 'Applicatifs' },
+        { id: 'liens', label: 'Liens' },
+    ];
+    const tabClass = (on: boolean) => `border-b-2 px-2.5 font-medium whitespace-nowrap transition-colors ${on
+        ? 'border-petrole text-neutral-900' : 'border-transparent text-slate-500 hover:text-slate-700 hover:border-slate-300'}`;
 
     // ─── Bouton éditer / édition terminée ─────────────────────
     function EditBtn({ editing, onEdit, onSave }: {
@@ -561,7 +604,7 @@ export default function ProcedureEditor({ procedure, hideHeader, onOpenProcedure
     }) {
         return editing ? (
             <button type="button" onClick={onSave} disabled={saving}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 disabled:opacity-50 transition-colors">
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-petrole text-white text-xs font-semibold hover:opacity-90 disabled:opacity-50 transition-colors">
                 {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
                 Édition terminée
             </button>
@@ -616,20 +659,17 @@ export default function ProcedureEditor({ procedure, hideHeader, onOpenProcedure
 
             {/* Navigation sections */}
             <div className="flex-shrink-0 bg-white border-b border-slate-200 px-6">
-                <div className="flex min-w-0 items-center gap-3">
-                    {/* les onglets passent à la ligne plutôt que de se cacher ; la version et les actions restent visibles à droite */}
-                    <div className="flex min-w-0 flex-1 flex-wrap items-center">
-                    {SECTIONS.map(s => (
-                        <button key={s.id} type="button" onClick={() => setActiveSection(s.id)}
-                            className={`flex items-center px-2.5 py-3 text-sm font-medium border-b-2 transition-colors whitespace-nowrap ${activeSection === s.id
-                                ? 'border-petrole text-neutral-900'
-                                : 'border-transparent text-slate-500 hover:text-slate-700 hover:border-slate-300'
-                                }`}>
-                            {s.label}
-                        </button>
-                    ))}
+                {/* les vues, puis la version et la comparaison ; les onglets passent à la ligne plutôt que de se cacher */}
+                <div className="flex min-w-0 flex-wrap items-center gap-x-3">
+                    <div role="tablist" aria-label="Vue de la procédure" className="flex min-w-0 flex-1 flex-wrap items-center">
+                        {VIEWS.map(v => (
+                            <button key={v.id} type="button" role="tab" aria-selected={activeSection === v.id} title={v.title}
+                                onClick={() => setActiveSection(v.id)} className={`py-3 text-sm ${tabClass(activeSection === v.id)}`}>
+                                {v.label}
+                            </button>
+                        ))}
                     </div>
-                    <div className="flex shrink-0 items-center gap-2">
+                    <div className="flex shrink-0 items-center gap-2 py-1.5">
                         {pair && <VersionSwitch pair={pair} side={tobeMissing ? 'tobe' : side} onSelect={selectVersion} />}
                         {pair?.tobe && !tobeMissing && (
                             <button type="button" onClick={toggleCompare} aria-pressed={activeSection === 'comparer'}
@@ -638,12 +678,24 @@ export default function ProcedureEditor({ procedure, hideHeader, onOpenProcedure
                                 <Columns2 className="w-3.5 h-3.5" />{activeSection === 'comparer' ? 'Fermer la comparaison' : 'Comparer'}
                             </button>
                         )}
-                        <button type="button" onClick={() => setWalkthroughOpen(true)} disabled={data.length === 0}
-                            title="Parcourir les écrans de la procédure, étape par étape"
-                            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 disabled:opacity-40 whitespace-nowrap">
-                            <Play className="w-3.5 h-3.5" fill="currentColor" />Défiler les écrans
-                        </button>
                     </div>
+                </div>
+                {/* les rubriques à compléter, et le défilement des écrans */}
+                <div className="flex min-w-0 flex-wrap items-center gap-x-3 border-t border-slate-100">
+                    <div className="flex min-w-0 flex-1 flex-wrap items-center">
+                        <span className="pr-1.5 text-xs text-slate-400">Compléter</span>
+                        {DETAILS.map(d => (
+                            <button key={d.id} type="button" onClick={() => setActiveSection(d.id)}
+                                className={`py-2 text-xs ${tabClass(activeSection === d.id)}`}>
+                                {d.label}
+                            </button>
+                        ))}
+                    </div>
+                    <button type="button" onClick={() => setWalkthroughOpen(true)} disabled={data.length === 0}
+                        title="Parcourir les écrans de la procédure, étape par étape"
+                        className="my-1 flex shrink-0 items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 disabled:opacity-40 whitespace-nowrap">
+                        <Play className="w-3.5 h-3.5" fill="currentColor" />Défiler les écrans
+                    </button>
                 </div>
             </div>
 
@@ -719,6 +771,37 @@ export default function ProcedureEditor({ procedure, hideHeader, onOpenProcedure
                         </div>
                     );
                 })()}
+
+                {/* TABLEAU : les étapes ligne à ligne ; en lecture tant qu'on ne clique pas sur Éditer */}
+                {activeSection === 'tableau' && (
+                    <div className="space-y-3">
+                        <div className="flex items-center justify-between gap-3">
+                            <div>
+                                <h3 className="text-base font-bold text-slate-800">Tableau des étapes</h3>
+                                {editingTableau && <p className="text-xs text-slate-500">Le logigramme suit le tableau à l’enregistrement.</p>}
+                            </div>
+                            <EditBtn
+                                editing={editingTableau}
+                                onEdit={() => { setDraftData([...data]); setDraftEnrichments(new Map(enrichments)); setEditingTableau(true); }}
+                                onSave={handleSaveTableau}
+                            />
+                        </div>
+                        <ProcessTable
+                            data={editingTableau ? draftData : data}
+                            enrichments={editingTableau ? draftEnrichments : enrichments}
+                            processTitle={title} hideTitle readOnly={!editingTableau}
+                            onDataChange={setDraftData}
+                            onEnrichmentsChange={setDraftEnrichments}
+                            onShowSuccess={showSuccess}
+                            highlightedRowIds={aiChangedStepIds}
+                        />
+                    </div>
+                )}
+
+                {/* VUE IT : le logigramme vu par les applicatifs (lecture) */}
+                {activeSection === 'it' && (
+                    <div className="h-[calc(100vh-15rem)] min-h-[480px]"><ProcedureItView rows={data} title={title} /></div>
+                )}
 
                 {/* ══════════════════════════════════════════════
                     CARACTÉRISTIQUES
@@ -955,19 +1038,23 @@ export default function ProcedureEditor({ procedure, hideHeader, onOpenProcedure
                             </div>
                         )}
 
-                        {bpmnXml && data.length > 0 && (
-                            <DocumentExportPanel
-                                data={data}
-                                enrichments={enrichments}
-                                processMetadata={DEFAULT_PROCESS_METADATA}
-                                bpmnXml={bpmnXml}
-                                diagramCaptureFn={captureBpmnDiagram}
-                                initialMeta={procedure.metadata}
-                                onSuccess={showSuccess}
-                                onError={showError}
-                            />
-                        )}
                     </div>
+                )}
+
+                {/* FICHE & EXPORT : la fiche Word et les téléchargements */}
+                {activeSection === 'fiche' && (
+                    bpmnXml && data.length > 0 ? (
+                        <DocumentExportPanel
+                            data={data}
+                            enrichments={enrichments}
+                            processMetadata={DEFAULT_PROCESS_METADATA}
+                            bpmnXml={bpmnXml}
+                            diagramCaptureFn={captureBpmnDiagram}
+                            initialMeta={procedure.metadata}
+                            onSuccess={showSuccess}
+                            onError={showError}
+                        />
+                    ) : <p className="text-sm text-slate-500">La fiche est disponible dès que la procédure a des étapes.</p>
                 )}
 
                 {/* ══════════════════════════════════════════════

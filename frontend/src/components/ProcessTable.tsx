@@ -22,6 +22,8 @@ interface TableProps {
     highlightedRowIds?: Set<string>;
     /** Nom et nombre d'étapes déjà affichés par l'écran parent */
     hideTitle?: boolean;
+    /** lecture seule : rien n'est modifiable (ni saisie, ni glisser, ni ajout, ni suppression) */
+    readOnly?: boolean;
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -83,6 +85,7 @@ export default function Table({
     onShowSuccess,
     highlightedRowIds,
     hideTitle = false,
+    readOnly = false,
 }: TableProps) {
     const [showTable2, setShowTable2] = useState(false);
     const [enrichmentModalOpen, setEnrichmentModalOpen] = useState(false);
@@ -177,6 +180,8 @@ export default function Table({
     // ── Champs simples ────────────────────────────────────────
     const handleChange = (index: number, field: keyof Table1Row, value: string) => {
         const updated = [...data];
+        // ligne copiée, jamais modifiée en place : l'appelant garde intacte la version d'avant (comparaison, annulation)
+        updated[index] = { ...updated[index] };
         // Les écrans choisis appartiennent à l'ancien outil : on les retire si l'outil change
         if (field === 'outil' && value !== updated[index].outil) {
             const enr = enrichments.get(updated[index].id);
@@ -276,7 +281,7 @@ export default function Table({
                         )}
                         <thead className="bg-neutral-50 text-xs text-neutral-700">
                             <tr>
-                                <th className="border border-neutral-200 px-2 py-2 w-8" title="Glisser pour réordonner — les IDs se mettent à jour" />
+                                {!readOnly && <th className="border border-neutral-200 px-2 py-2 w-8" title="Glisser pour réordonner — les IDs se mettent à jour" />}
                                 <th className="border border-neutral-200 px-3 py-2 text-left font-semibold">ID</th>
                                 <th className="border border-neutral-200 px-3 py-2 text-left font-semibold">Étape</th>
                                 <th className="border border-neutral-200 px-3 py-2 text-left font-semibold">Type BPMN</th>
@@ -288,13 +293,13 @@ export default function Table({
                                     <span className="block text-[11px] font-normal text-neutral-500">id:label, id:label</span>
                                 </th>
                                 <th className="border border-neutral-200 px-3 py-2 text-left font-semibold">Applicatif</th>
-                                <th className="border border-neutral-200 px-3 py-2 text-left font-semibold">Actions</th>
+                                {!readOnly && <th className="border border-neutral-200 px-3 py-2 text-left font-semibold">Actions</th>}
                             </tr>
                         </thead>
                         <tbody>
                             {data.length === 0 ? (
                                 <tr>
-                                    <td colSpan={10} className="text-center py-12 text-neutral-500">
+                                    <td colSpan={readOnly ? 8 : 10} className="text-center py-12 text-neutral-500">
                                         <div className="flex flex-col items-center gap-3">
                                             <FileText className="w-12 h-12 text-neutral-300" />
                                             <p className="text-lg font-semibold">Tableau vide</p>
@@ -314,11 +319,11 @@ export default function Table({
                                         <tr
                                             key={row.id}
                                             data-step-id={row.id}
-                                            draggable
-                                            onDragStart={e => handleDragStart(e, i)}
-                                            onDragOver={e => handleDragOver(e, i)}
-                                            onDrop={e => handleDrop(e, i)}
-                                            onDragEnd={handleDragEnd}
+                                            draggable={!readOnly}
+                                            onDragStart={readOnly ? undefined : e => handleDragStart(e, i)}
+                                            onDragOver={readOnly ? undefined : e => handleDragOver(e, i)}
+                                            onDrop={readOnly ? undefined : e => handleDrop(e, i)}
+                                            onDragEnd={readOnly ? undefined : handleDragEnd}
                                             title={isAiChanged ? 'Modifiée par l’IA' : undefined}
                                             className={`
                                                 transition-all duration-150
@@ -332,9 +337,11 @@ export default function Table({
                                             `}
                                         >
                                             {/* Handle drag */}
-                                            <td className="border border-neutral-200 px-2 py-1 text-center cursor-grab active:cursor-grabbing select-none">
-                                                <GripVertical className="mx-auto h-4 w-4 text-neutral-400" />
-                                            </td>
+                                            {!readOnly && (
+                                                <td className="border border-neutral-200 px-2 py-1 text-center cursor-grab active:cursor-grabbing select-none">
+                                                    <GripVertical className="mx-auto h-4 w-4 text-neutral-400" />
+                                                </td>
+                                            )}
 
                                             {/* ID */}
                                             <td className="border border-neutral-200 px-2 py-1 text-center font-mono text-xs bg-neutral-50 text-neutral-600 select-none">
@@ -348,7 +355,8 @@ export default function Table({
                                                     type="text"
                                                     value={row.étape}
                                                     onChange={e => handleChange(i, 'étape', e.target.value)}
-                                                    className="w-full rounded border border-transparent bg-transparent px-2 py-1 hover:border-neutral-300 focus:border-petrole focus:bg-white focus:outline-none"
+                                                    readOnly={readOnly}
+                                                    className="w-full rounded border border-transparent bg-transparent px-2 py-1 hover:border-neutral-300 focus:border-petrole focus:bg-white focus:outline-none read-only:hover:border-transparent read-only:focus:border-transparent disabled:hover:border-transparent"
                                                 />
                                             </td>
 
@@ -357,7 +365,8 @@ export default function Table({
                                                 <select
                                                     value={row.typeBpmn}
                                                     onChange={e => handleChange(i, 'typeBpmn', e.target.value)}
-                                                    className="w-full rounded border border-transparent bg-transparent px-2 py-1 hover:border-neutral-300 focus:border-petrole focus:bg-white focus:outline-none"
+                                                    disabled={readOnly}
+                                                    className="w-full rounded border border-transparent bg-transparent px-2 py-1 hover:border-neutral-300 focus:border-petrole focus:bg-white focus:outline-none read-only:hover:border-transparent read-only:focus:border-transparent disabled:hover:border-transparent"
                                                 >
                                                     <option value="StartEvent">StartEvent</option>
                                                     <option value="EndEvent">EndEvent</option>
@@ -374,7 +383,8 @@ export default function Table({
                                                     type="text"
                                                     value={row.département}
                                                     onChange={e => handleChange(i, 'département', e.target.value)}
-                                                    className="w-full rounded border border-transparent bg-transparent px-2 py-1 hover:border-neutral-300 focus:border-petrole focus:bg-white focus:outline-none"
+                                                    readOnly={readOnly}
+                                                    className="w-full rounded border border-transparent bg-transparent px-2 py-1 hover:border-neutral-300 focus:border-petrole focus:bg-white focus:outline-none read-only:hover:border-transparent read-only:focus:border-transparent disabled:hover:border-transparent"
                                                 />
                                             </td>
 
@@ -384,7 +394,8 @@ export default function Table({
                                                     type="text"
                                                     value={row.acteur}
                                                     onChange={e => handleChange(i, 'acteur', e.target.value)}
-                                                    className="w-full rounded border border-transparent bg-transparent px-2 py-1 hover:border-neutral-300 focus:border-petrole focus:bg-white focus:outline-none"
+                                                    readOnly={readOnly}
+                                                    className="w-full rounded border border-transparent bg-transparent px-2 py-1 hover:border-neutral-300 focus:border-petrole focus:bg-white focus:outline-none read-only:hover:border-transparent read-only:focus:border-transparent disabled:hover:border-transparent"
                                                 />
                                             </td>
 
@@ -394,7 +405,8 @@ export default function Table({
                                                     type="text"
                                                     value={row.condition}
                                                     onChange={e => handleChange(i, 'condition', e.target.value)}
-                                                    className="w-full rounded border border-transparent bg-transparent px-2 py-1 hover:border-neutral-300 focus:border-petrole focus:bg-white focus:outline-none"
+                                                    readOnly={readOnly}
+                                                    className="w-full rounded border border-transparent bg-transparent px-2 py-1 hover:border-neutral-300 focus:border-petrole focus:bg-white focus:outline-none read-only:hover:border-transparent read-only:focus:border-transparent disabled:hover:border-transparent"
                                                     disabled={!GATEWAY_TYPES.includes(row.typeBpmn)}
                                                     placeholder={GATEWAY_TYPES.includes(row.typeBpmn) ? 'Question ?' : ''}
                                                 />
@@ -406,7 +418,8 @@ export default function Table({
                                                     type="text"
                                                     value={outputsToString(row.outputs)}
                                                     onChange={e => handleOutputsChange(i, e.target.value)}
-                                                    className="w-full rounded border border-transparent bg-transparent px-2 py-1 font-mono text-xs hover:border-neutral-300 focus:border-petrole focus:bg-white focus:outline-none"
+                                                    readOnly={readOnly}
+                                                    className="w-full rounded border border-transparent bg-transparent px-2 py-1 font-mono text-xs hover:border-neutral-300 focus:border-petrole focus:bg-white focus:outline-none read-only:hover:border-transparent read-only:focus:border-transparent disabled:hover:border-transparent"
                                                     placeholder={
                                                         row.typeBpmn === 'ExclusiveGateway'
                                                             ? '10:Oui, 6:Non'
@@ -423,10 +436,9 @@ export default function Table({
                                             <td className="border border-neutral-200 p-1">
                                                 <div className="flex items-center gap-1">
                                                     <div className="flex-1 min-w-0">
-                                                        <ToolPicker
-                                                            value={row.outil}
-                                                            onChange={name => handleChange(i, 'outil', name)}
-                                                        />
+                                                        {readOnly
+                                                            ? <span className="block px-2 py-1">{row.outil || <span className="text-neutral-400">-</span>}</span>
+                                                            : <ToolPicker value={row.outil} onChange={name => handleChange(i, 'outil', name)} />}
                                                     </div>
                                                     {row.outil && (
                                                         <button type="button" onClick={() => setManagingTool(row.outil)}
@@ -439,7 +451,7 @@ export default function Table({
                                             </td>
 
                                             {/* ACTIONS */}
-                                            <td className="border border-neutral-200 p-1 text-center">
+                                            {!readOnly && <td className="border border-neutral-200 p-1 text-center">
                                                 <div className="flex items-center justify-center gap-2">
                                                     <button
                                                         onClick={() => openEnrichmentModal(row.id, row.étape)}
@@ -466,7 +478,7 @@ export default function Table({
                                                         <Trash2 className="w-5 h-5 mx-auto" />
                                                     </button>
                                                 </div>
-                                            </td>
+                                            </td>}
                                         </tr>
                                     );
                                 })
@@ -478,13 +490,13 @@ export default function Table({
 
             {/* BOUTONS ACTIONS */}
             <div className="mt-4 flex gap-4">
-                <button
+                {!readOnly && <button
                     onClick={handleAddRow}
                     className="flex items-center gap-1.5 rounded-lg bg-petrole px-3 py-1.5 text-xs font-medium text-white hover:opacity-90"
                 >
                     <Plus className="w-4 h-4" />
                     Ajouter une étape
-                </button>
+                </button>}
                 <button
                     onClick={() => setShowTable2(!showTable2)}
                     className="flex items-center gap-1.5 rounded-lg border border-neutral-300 px-3 py-1.5 text-xs font-medium text-neutral-900 hover:bg-neutral-50"
@@ -519,7 +531,7 @@ export default function Table({
                                     <th className="border border-neutral-200 px-3 py-2 text-left font-semibold">Durée estimée</th>
                                     <th className="border border-neutral-200 px-3 py-2 text-left font-semibold">Écrans</th>
                                     <th className="border border-neutral-200 px-3 py-2 text-left font-semibold">Liens</th>
-                                    <th className="border border-neutral-200 px-3 py-2 text-left font-semibold">Actions</th>
+                                    {!readOnly && <th className="border border-neutral-200 px-3 py-2 text-left font-semibold">Actions</th>}
                                 </tr>
                             </thead>
                             <tbody>
@@ -562,7 +574,7 @@ export default function Table({
                                                     ? `${enrichment.liens.length} lien${enrichment.liens.length > 1 ? 's' : ''}`
                                                     : <span className="text-neutral-400">-</span>}
                                             </td>
-                                            <td className="border border-neutral-200 p-1 text-center">
+                                            {!readOnly && <td className="border border-neutral-200 p-1 text-center">
                                                 <button
                                                     onClick={() => openEnrichmentModal(row.id, row.étape)}
                                                     className="text-petrole hover:opacity-80"
@@ -570,7 +582,7 @@ export default function Table({
                                                 >
                                                     <Edit className="w-5 h-5 mx-auto" />
                                                 </button>
-                                            </td>
+                                            </td>}
                                         </tr>
                                     );
                                 })}

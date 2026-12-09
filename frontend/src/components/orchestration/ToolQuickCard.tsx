@@ -52,6 +52,13 @@ export default function ToolQuickCard({ toolName, anchor, onClose, onManage }: P
         return () => { cancelled = true; };
     }, [toolName]);
 
+    // Échap ferme la carte, comme un clic à côté
+    useEffect(() => {
+        const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+        window.addEventListener('keydown', onKey);
+        return () => window.removeEventListener('keydown', onKey);
+    }, [onClose]);
+
     const fieldsCount = detail?.screens.reduce((n, s) => n + s.fields.length, 0) ?? 0;
     const codesByType = new Map<string, number>();
     for (const c of detail?.codes ?? []) codesByType.set(c.code_type, (codesByType.get(c.code_type) ?? 0) + 1);

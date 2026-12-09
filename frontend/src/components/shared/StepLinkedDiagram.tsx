@@ -27,11 +27,15 @@ const StepLinkedDiagram = forwardRef<StepLinkedDiagramHandle, {
     onSelect?: (stepId: string | null) => void;
     /** différences AS IS / TO BE : étape nouvelle, modifiée ou supprimée */
     diff?: Record<string, 'nouvelle' | 'modifiee' | 'supprimee'>;
-}>(({ xml, selectedIds = [], markedIds = [], onSelect, diff }, ref) => {
+    /** clic sur un applicatif (Vue IT) : son nom et la position du clic, pour ouvrir sa fiche à côté */
+    onToolClick?: (name: string, x: number, y: number) => void;
+}>(({ xml, selectedIds = [], markedIds = [], onSelect, diff, onToolClick }, ref) => {
     const host = useRef<HTMLDivElement>(null);
     const viewerRef = useRef<any>(null);
     const onSelectRef = useRef(onSelect);
     onSelectRef.current = onSelect;
+    const onToolClickRef = useRef(onToolClick);
+    onToolClickRef.current = onToolClick;
     const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading');
 
     /** À la largeur du cadre, depuis le haut, sans descendre sous un zoom lisible (0,7) : un logigramme large
@@ -77,6 +81,11 @@ const StepLinkedDiagram = forwardRef<StepLinkedDiagramHandle, {
                 fitWidth();
                 viewer.get('eventBus').on('element.click', (e: any) => {
                     const el = e.element;
+                    const toolName: string = /^ToolNode_/.test(String(el?.id || '')) ? (el.businessObject?.name || '') : '';
+                    if (toolName && onToolClickRef.current) {
+                        onToolClickRef.current(toolName, e.originalEvent?.clientX ?? window.innerWidth / 2, e.originalEvent?.clientY ?? window.innerHeight / 2);
+                        return;
+                    }
                     onSelectRef.current?.(isStepShape(el) ? stepIdOf(el.id) : null);
                 });
                 setState('ready');
