@@ -28,8 +28,10 @@ export interface MenuItem {
 }
 
 /** Bouton « ⋯ » et son menu. Se ferme au clic extérieur, avec Échap, ou après un choix. */
-export function RowMenu({ items, label, className = '', align = 'right', trigger, triggerClassName }: {
+export function RowMenu({ items, label, className = '', align = 'right', direction = 'down', trigger, triggerClassName }: {
     items: MenuItem[]; label: string; className?: string; align?: 'right' | 'left';
+    /** 'up' : le menu s'ouvre au-dessus du bouton (bas de la barre latérale) */
+    direction?: 'down' | 'up';
     /** contenu du bouton (par défaut « ⋯ ») */
     trigger?: React.ReactNode; triggerClassName?: string;
 }) {
@@ -51,7 +53,7 @@ export function RowMenu({ items, label, className = '', align = 'right', trigger
                 {trigger ?? <MoreHorizontal className="w-4 h-4" />}
             </button>
             {open && (
-                <div role="menu" className={`absolute top-full mt-1 z-50 min-w-[210px] rounded-xl border border-neutral-200 bg-white p-1.5 shadow-lg ${align === 'right' ? 'right-0' : 'left-0'}`}>
+                <div role="menu" className={`absolute ${direction === 'up' ? 'bottom-full mb-1' : 'top-full mt-1'} z-50 min-w-[210px] rounded-xl border border-neutral-200 bg-white p-1.5 shadow-lg ${align === 'right' ? 'right-0' : 'left-0'}`}>
                     {items.map((it, i) => (
                         <div key={i}>
                             {it.separatorBefore && <div className="my-1 h-px bg-neutral-200" />}

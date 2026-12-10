@@ -8,9 +8,12 @@
  * Hors du chat (pages projets), ouvrir une conversation renvoie vers le chat (/?c=…).
  * Charte : texte, icônes et contours noirs ; gris pour les informations secondaires.
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { useAuth } from '@/context/AuthContext';
+import { useRouter } from 'next/navigation';
+import { preferencesApi } from '@/lib/preferencesApi';
+import { RowMenu, type MenuItem } from '@/components/home/ui';
+import { useAuth, type Access } from '@/context/AuthContext';
 import { CONVERSATIONS_ENABLED, conversationsApi, type ConversationSummary } from '@/lib/conversationsApi';
 import { projectsApi, type Project } from '@/lib/projectsApi';
 import { inboxApi } from '@/lib/inboxApi';
@@ -20,7 +23,7 @@ import { ConversationHeader, ConversationRow, SearchDialog } from '@/components/
 import {
     Zap, SquarePen, FolderKanban, FileText, CheckSquare, Megaphone, BarChart3, PenTool, Search,
     BookOpen, Newspaper, Compass, Menu, X, LogOut, Users, Clock, Building2, ChevronDown, FolderOpen,
-    PanelLeftClose, PanelLeftOpen, Home, PenLine, Settings, MoreHorizontal, LayoutDashboard, Pin,
+    PanelLeftClose, PanelLeftOpen, Home, PenLine, Settings, MoreHorizontal, LayoutDashboard, Pin, UserRound,
 } from 'lucide-react';
 import NotificationBell from '@/components/processmate/NotificationBell';
 
@@ -31,6 +34,8 @@ export interface AppShellProps {
     children: React.ReactNode;
     /** contenu à gauche de l'en-tête (ex. projet courant) */
     headerLeft?: React.ReactNode;
+    /** emplacement affiché en haut (fil d'Ariane) ; le dernier est la page en cours. Par défaut : le nom de la page active */
+    crumbs?: { label: string; href?: string }[];
     activeConversationId?: string | null;
     /** ouvrir une conversation ; par défaut : aller au chat */
     onOpenConversation?: (id: string, projectId: string | null) => void;
@@ -44,7 +49,8 @@ export interface AppShellProps {
 }
 
 /** Pages de l'organisation (membres). La barre n'affiche que celles qu'on a épinglées ; « Plus » les liste toutes,
- *  chacune épinglable (comme ChatGPT). Les épingles restent dans le navigateur de chacun. */
+ *  chacune épinglable (comme ChatGPT). Les épingles sont gardées dans le compte (les mêmes sur chaque poste) ; tant que
+ *  le serveur ne sait pas les garder, dans le navigateur. Sans choix de l'utilisateur : celles de son rôle. */
 interface OrgPage { key: string; href: string; label: string; icon: typeof FileText; admin?: boolean }
 const ORG_PAGES: OrgPage[] = [
     { key: 'tab:procedures', href: '/orchestration?tab=procedures', label: 'Référentiel', icon: FileText },
@@ -57,15 +63,26 @@ const ORG_PAGES: OrgPage[] = [
     { key: 'stt', href: '/orchestration?module=stt', label: 'Studio complet', icon: PenTool },
     { key: 'tab:settings', href: '/orchestration?tab=settings', label: 'Paramètres', icon: Settings, admin: true },
 ];
-const DEFAULT_PINS = ['tab:procedures', 'tab:campagnes', 'tab:analyser', 'tab:workspace'];
-const PINS_KEY = 'pm-sidebar-pins';
-function readPins(): string[] {
-    try { const v = JSON.parse(localStorage.getItem(PINS_KEY) || 'null'); return Array.isArray(v) ? v : DEFAULT_PINS; }
-    catch { return DEFAULT_PINS; }
+const BASE_PINS = ['tab:procedures', 'tab:campagnes', 'tab:analyser', 'tab:workspace'];
+/** Épingles par défaut selon le rôle : l'administrateur a Équipe en plus, le lecteur ce qu'il consulte */
+function defaultPins(access: Access | null): string[] {
+    if (access?.read_only || access?.role === 'lecteur') return ['tab:procedures', 'tab:analyser'];
+    return access?.is_admin ? [...BASE_PINS, 'equipe'] : BASE_PINS;
 }
+const PINS_KEY = 'pm-sidebar-pins';
+/** épingles choisies dans ce navigateur (null : jamais choisies) */
+function readLocalPins(): string[] | null {
+    try { const v = JSON.parse(localStorage.getItem(PINS_KEY) || 'null'); return Array.isArray(v) ? v : null; }
+    catch { return null; }
+}
+function writeLocalPins(pins: string[]) {
+    try { localStorage.setItem(PINS_KEY, JSON.stringify(pins)); } catch { /* navigation privée : le compte les garde */ }
+}
+/** Nom de la page active, quand l'écran ne dit pas lui-même où l'on est */
+const NAV_LABELS: Record<string, string> = { espace: 'Accueil', projets: 'Projets', profil: 'Mon profil', 'tab:taches': 'À faire' };
 
 export default function AppShell({
-    children, headerLeft, activeConversationId = null, onOpenConversation, onNewConversation,
+    children, headerLeft, crumbs, activeConversationId = null, onOpenConversation, onNewConversation,
     onConversationDeleted, refreshKey = 0, activeNav,
 }: AppShellProps) {
     const { user, signOut, access, profile } = useAuth();
@@ -84,13 +101,28 @@ export default function AppShell({
         setMorePos(below >= 380 ? { left: r.left + 8, top: r.bottom + 4 } : { left: r.left + 8, bottom: window.innerHeight - r.top + 4 });
         setMoreOpen(true);
     };
-    const [pins, setPins] = useState<string[]>(DEFAULT_PINS);
-    useEffect(() => { setPins(readPins()); }, []);
-    const togglePin = (key: string) => setPins(prev => {
-        const next = prev.includes(key) ? prev.filter(k => k !== key) : [...prev, key];
-        try { localStorage.setItem(PINS_KEY, JSON.stringify(next)); } catch { /* navigation privée */ }
-        return next;
-    });
+    const router = useRouter();
+    /** épingles choisies par l'utilisateur (null : celles de son rôle) */
+    const [chosenPins, setChosenPins] = useState<string[] | null>(null);
+    const pins = chosenPins ?? defaultPins(access);
+    useEffect(() => {
+        const local = readLocalPins();
+        setChosenPins(local);
+        if (!user) return;
+        let live = true;
+        preferencesApi.get().then(r => {
+            if (!live || !r.available) return;  // serveur sans préférences : le navigateur les garde
+            if (r.sidebar_pins) { setChosenPins(r.sidebar_pins); writeLocalPins(r.sidebar_pins); }
+            else if (local) void preferencesApi.setPins(local).catch(() => null);  // choix fait sur ce poste : repris dans le compte
+        }).catch(() => { /* serveur injoignable : les épingles de ce navigateur restent */ });
+        return () => { live = false; };
+    }, [user?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+    const togglePin = (key: string) => {
+        const next = pins.includes(key) ? pins.filter(k => k !== key) : [...pins, key];
+        setChosenPins(next);
+        writeLocalPins(next);
+        if (user) void preferencesApi.setPins(next).catch(() => null);  // gardées dans ce navigateur en attendant
+    };
     const orgPages = ORG_PAGES.filter(pg => !pg.admin || access?.is_admin);
     // épinglées, dans l'ordre du catalogue, plus la page en cours si elle ne l'est pas (on sait où l'on est)
     const shownPages = orgPages.filter(pg => pins.includes(pg.key) || pg.key === activeNav);
@@ -195,6 +227,35 @@ export default function AppShell({
     const otherConvs = useMemo(() => recents.filter(c => !c.pinned_at), [recents]);
     const pinnedProjects = useMemo(() => projects.filter(p => p.pinned_at), [projects]);
     const sectionLabel = 'px-2 pb-1 text-xs font-medium text-neutral-500';
+
+    // Menu du compte, en bas à gauche (comme Claude / ChatGPT) : profil, réglages de l'organisation, aide, déconnexion
+    const displayName = profile?.full_name || profile?.display_name || user?.email || '';
+    const accountItems: MenuItem[] = [
+        { label: 'Profil', icon: <UserRound />, onSelect: () => router.push('/profile') },
+        ...(access?.is_admin ? [
+            { label: 'Équipe', icon: <Users />, onSelect: () => router.push('/admin') },
+            { label: 'Paramètres', icon: <Settings />, onSelect: () => router.push('/orchestration?tab=settings') },
+        ] : []),
+        { label: 'Guide', icon: <BookOpen />, onSelect: () => router.push('/guide') },
+        { label: 'Se déconnecter', icon: <LogOut />, separatorBefore: true, onSelect: () => { void signOut(); } },
+    ];
+    const accountMenu = (compact: boolean) => (
+        <RowMenu label="Compte" items={accountItems} direction="up" align="left" className={compact ? '' : 'w-full'}
+            triggerClassName={compact ? 'p-1 rounded-lg hover:bg-neutral-200' : 'flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left hover:bg-neutral-200/70'}
+            trigger={<>
+                <span aria-hidden className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-petrole text-xs font-semibold text-white">
+                    {(displayName[0] || '?').toUpperCase()}
+                </span>
+                {!compact && (
+                    <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm text-neutral-900">{displayName}</span>
+                        {access?.organisation?.nom && <span className="block truncate text-xs text-neutral-500">{access.organisation.nom}</span>}
+                    </span>
+                )}
+            </>} />
+    );
+    const here = crumbs ?? (activeNav && (NAV_LABELS[activeNav] ?? ORG_PAGES.find(p => p.key === activeNav)?.label)
+        ? [{ label: NAV_LABELS[activeNav!] ?? ORG_PAGES.find(p => p.key === activeNav)!.label }] : null);
 
     const nav = (
         <nav aria-label="Navigation" style={{ width }} className="h-full flex flex-col bg-neutral-50 border-r border-neutral-200 text-neutral-900 max-w-[85vw]">
@@ -308,9 +369,11 @@ export default function AppShell({
                 )}
             </div>
             <div className="shrink-0 border-t border-neutral-200 p-2 space-y-0.5">
-                {!user && <NavLink href="/decouvrir" icon={<Compass />} label="Découvrir ProcessMate" />}
-                <NavLink href="/guide" icon={<BookOpen />} label="Guide" />
-                {!user && <NavLink href="/blog" icon={<Newspaper />} label="Blog" />}
+                {user ? accountMenu(false) : <>
+                    <NavLink href="/decouvrir" icon={<Compass />} label="Découvrir ProcessMate" />
+                    <NavLink href="/guide" icon={<BookOpen />} label="Guide" />
+                    <NavLink href="/blog" icon={<Newspaper />} label="Blog" />
+                </>}
             </div>
         </nav>
     );
@@ -328,6 +391,7 @@ export default function AppShell({
                 <RailLink label="À faire" href="/orchestration?tab=taches"><CheckSquare /></RailLink>
                 {shownPages.map(pg => <RailLink key={pg.key} label={pg.label} href={pg.href}><pg.icon /></RailLink>)}
             </>}
+            {user && <div className="mt-auto">{accountMenu(true)}</div>}
         </nav>
     );
 
@@ -353,19 +417,28 @@ export default function AppShell({
                         <button type="button" onClick={() => setNavOpen(true)} aria-label="Ouvrir le menu" className="md:hidden p-1.5 rounded-lg text-neutral-900 hover:bg-neutral-100">
                             <Menu className="w-5 h-5" />
                         </button>
-                        {headerLeft ?? (activeConv && (
+                        {headerLeft ?? (activeConv ? (
                             <ConversationHeader key={activeConv.id} conv={activeConv}
                                 projectName={projects.find(p => p.id === activeConv.project_id)?.name}
                                 onChanged={onChanged(activeConv.id)} />
+                        ) : here && (
+                            <nav aria-label="Emplacement" className="flex min-w-0 items-center gap-1 text-neutral-900">
+                                {here.map((c, i) => (
+                                    <Fragment key={i}>
+                                        {i > 0 && <span className="text-neutral-400">/</span>}
+                                        {i < here.length - 1 && c.href
+                                            ? <Link href={c.href} className="shrink-0 rounded-md px-1.5 py-1 text-sm hover:bg-neutral-100">{c.label}</Link>
+                                            : <h1 className="truncate px-1 text-base font-semibold">{c.label}</h1>}
+                                    </Fragment>
+                                ))}
+                            </nav>
                         ))}
                     </div>
                     <div className="flex items-center gap-2 text-sm">
                         {user ? (
                             <>
+                                {/* l'en-tête garde l'emplacement et les notifications ; le compte est en bas de la barre latérale */}
                                 {member && profile?.id && <NotificationBell actorId={profile.id} />}
-                                <Link href="/profile" title="Mon profil" className="hidden sm:inline text-sm text-neutral-900 truncate max-w-[220px] rounded-lg px-1.5 py-1 hover:bg-neutral-100">{user.email}</Link>
-                                <button type="button" onClick={() => signOut()} title="Se déconnecter" aria-label="Se déconnecter"
-                                    className="p-1.5 rounded-lg text-neutral-900 hover:bg-neutral-100"><LogOut className="w-4 h-4" /></button>
                             </>
                         ) : (
                             <>

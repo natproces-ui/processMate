@@ -15,10 +15,25 @@ from typing import Any, Dict, Optional
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from manager import access_control
+from manager import access_control, preferences
 from manager.auth import AuthUser, require_user
 
 router = APIRouter(prefix="/api", tags=["Compte"])
+
+
+class PreferencesBody(BaseModel):
+    #: pages épinglées dans la barre latérale ; None : celles du rôle
+    sidebar_pins: Optional[list[str]] = None
+
+
+@router.get("/me/preferences")
+def get_preferences(user: AuthUser = Depends(require_user)):
+    return preferences.get_pins(user.id)
+
+
+@router.put("/me/preferences")
+def put_preferences(body: PreferencesBody, user: AuthUser = Depends(require_user)):
+    return preferences.set_pins(user.id, body.sidebar_pins)
 
 _PROFILE_FIELDS = "id,email,full_name,display_name,avatar_url,phone,job_title,department,global_role,status"
 

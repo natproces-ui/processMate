@@ -52,6 +52,7 @@ COMMON_TABLES = frozenset({
     "guest_usage", "user_profiles", "ai_usage",
     "organisation_invitations",  # cherchées par e-mail pour l'invité ; filtrées par organisation côté admin
     "notification_preferences",  # préférences personnelles (par compte)
+    "user_preferences",  # préférences d'interface personnelles (par compte)
 })
 # Tables personnelles : contrôle par propriétaire (conversation_store, project_store).
 PERSONAL_TABLES = frozenset({

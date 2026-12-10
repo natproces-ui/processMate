@@ -136,6 +136,21 @@ class InboxBianTest(unittest.TestCase):
         self.client.put("/api/me/notifications", json={"email_taches": False}, headers=h)
         self.assertFalse(inbox.email_enabled("redac"))
 
+    def test_sidebar_pins_follow_the_account(self):
+        h = self.as_("redac")
+        self.assertEqual(self.client.get("/api/me/preferences", headers=h).json(), {"available": True, "sidebar_pins": None})
+        r = self.client.put("/api/me/preferences", json={"sidebar_pins": ["tab:procedures", "inconnue", "equipe", "tab:procedures"]}, headers=h)
+        self.assertEqual(r.json()["sidebar_pins"], ["tab:procedures", "equipe"])
+        self.assertEqual(self.client.get("/api/me/preferences", headers=self.as_("redac")).json()["sidebar_pins"], ["tab:procedures", "equipe"])
+        self.assertIsNone(self.client.get("/api/me/preferences", headers=self.as_("metier")).json()["sidebar_pins"])
+        self.assertEqual(self.client.get("/api/me/preferences").status_code, 401)
+
+    def test_sidebar_pins_without_table(self):
+        from manager import preferences
+        with mock.patch.object(preferences, "_db", side_effect=RuntimeError("relation user_preferences does not exist")):
+            self.assertEqual(self.client.get("/api/me/preferences", headers=self.as_("redac")).json(), {"available": False, "sidebar_pins": None})
+            self.assertFalse(self.client.put("/api/me/preferences", json={"sidebar_pins": []}, headers=self.as_("redac")).json()["available"])
+
     # ── BIAN ──
     def test_coverage_states_and_isolation(self):
         h = self.as_("redac")
