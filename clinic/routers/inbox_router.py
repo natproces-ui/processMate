@@ -27,6 +27,7 @@ from manager import access_control as ac
 from manager import bian_coverage as bian
 from manager import inbox
 from manager.access_control import Access, current_access
+from manager.access_denials import AccessDenied
 from manager.auth import AuthUser, require_user
 
 router = APIRouter(prefix="/api", tags=["À faire"])
@@ -154,7 +155,7 @@ class GapSlots(BaseModel):
 @router.post("/bian/couverture/emplacements")
 def slots_from_gaps(body: GapSlots, access: Access = Depends(current_access)):
     if access.role not in ac.MANAGERS:
-        raise HTTPException(403, "Réservé au pilotage (admin, pilote).")
+        raise AccessDenied("reserve_pilotage")
     from manager.campaign_items import CampaignError
     try:
         return _call(bian.slots_from_gaps, body.campaign_id, body.domaines, _me(access))

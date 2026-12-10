@@ -26,6 +26,7 @@ from pydantic import BaseModel, Field
 from manager import access_control as ac
 from manager import account_links
 from manager.access_control import Access, current_access
+from manager.access_denials import AccessDenied
 from manager.auth import AuthUser, require_user
 
 router = APIRouter(prefix="/api/organisation", tags=["Organisation"])
@@ -141,7 +142,7 @@ class MemberUpdate(BaseModel):
 @router.patch("/members/{user_id}", dependencies=[Depends(_enabled)])
 def patch_member(user_id: str, body: MemberUpdate, access: Access = Depends(current_access)):
     if access.role != "admin":
-        raise HTTPException(403, "Action réservée à l'administrateur de l'organisation.")
+        raise AccessDenied("reserve_admin")
     return {"member": update_member(access.organisation_id, access, user_id, body.role, body.statut)}
 
 
@@ -149,7 +150,7 @@ def patch_member(user_id: str, body: MemberUpdate, access: Access = Depends(curr
 
 def _require_admin(access: Access) -> None:
     if access.role != "admin":
-        raise HTTPException(403, "Action réservée à l'administrateur de l'organisation.")
+        raise AccessDenied("reserve_admin")
 
 
 class NewMember(BaseModel):

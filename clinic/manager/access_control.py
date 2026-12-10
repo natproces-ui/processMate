@@ -38,9 +38,9 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, FrozenSet, List, Optional, Pattern, Tuple
 
-from fastapi import HTTPException, Request
-from fastapi.responses import JSONResponse
+from fastapi import Request
 
+from manager.access_denials import AccessDenied, response as denial_response
 from manager.auth import AuthUser, _token_from_header, _verify
 
 logger = logging.getLogger(__name__)
@@ -347,29 +347,40 @@ def describe(user: Optional[AuthUser], profile: Optional[Dict[str, Any]],
     }
 
 
+def membership_denial(access: "Access") -> Optional[str]:
+    """Code du refus si l'appelant n'est pas membre actif d'une organisation active, sinon None."""
+    if access.organisation_suspended:
+        return "organisation_suspendue"
+    if not access.member:
+        return "compte_suspendu" if (access.profile or {}).get("status") == "suspended" else "pas_membre"
+    return None
+
+
 def decide(method: str, path: str, user: Optional[AuthUser], profile_loader,
            platform_loader=is_platform_admin) -> Optional[Tuple[int, str]]:
-    """None si autorisé, sinon (statut HTTP, message)."""
+    """None si autorisé, sinon (statut HTTP, code du refus : manager/access_denials.py)."""
+    from manager.access_denials import status
+
+    def deny(code: str) -> Tuple[int, str]:
+        return status(code), code
+
     rule = rule_for(method, path)
     if rule.level in (PUBLIC, GUEST):
         return None
     if user is None:
-        return 401, "Connexion requise"
+        return deny("connexion_requise")
     if rule.level == USER:
         return None
     if rule.level == PLATFORM:
-        return None if platform_loader(user) else (403, "Réservé à l'administration de processMate.")
-    profile = profile_loader(user)
-    access = Access(user=user, profile=profile)
-    if access.organisation_suspended:
-        return 403, "L'espace de votre organisation est suspendu. Contactez processMate."
-    if not access.member:
-        return 403, ("Votre compte n'a pas encore accès à l'espace de l'organisation. "
-                     "Un administrateur doit l'activer.")
+        return None if platform_loader(user) else deny("reserve_plateforme")
+    access = Access(user=user, profile=profile_loader(user))
+    code = membership_denial(access)
+    if code:
+        return deny(code)
     if rule.roles and access.role not in rule.roles:
-        return 403, "Action réservée à un administrateur ou à un pilote."
+        return deny("reserve_admin" if rule.roles == frozenset({"admin"}) else "reserve_pilotage")
     if access.role == "lecteur" and method in WRITE_METHODS:
-        return 403, "Votre accès est en lecture seule."
+        return deny("lecture_seule")
     return None
 
 
@@ -386,7 +397,7 @@ async def middleware(request: Request, call_next):
     if token:
         user = await asyncio.to_thread(_verify, token)
         if user is None and rule_for(method, path).level != PUBLIC:
-            denial = (401, "Session invalide ou expirée. Reconnectez-vous.")
+            denial = (401, "session_expiree")
     if denial is None:
         cache: Dict[str, Any] = {}
         if user is not None and organisations_enabled():
@@ -413,7 +424,7 @@ async def middleware(request: Request, call_next):
         # (cloisonnement) : on refuse proprement, même en mode « report », plutôt qu'une 500.
         cloisonnee = organisations_enabled() and rule_for(method, path).level in (MEMBER, PLATFORM)
         if mode == "enforce" or cloisonnee:
-            return JSONResponse(status_code=denial[0], content={"detail": denial[1]})
+            return denial_response(denial[1])
         logger.warning(f"[accès:report] {method} {path} serait refusé ({denial[0]}) — "
                        f"{'utilisateur ' + user.id[:8] if user else 'sans jeton'}")
     return await call_next(request)
@@ -433,12 +444,11 @@ def current_access(request: Request) -> Access:
     """Appartenance de l'appelant (organisation, rôle). 401 sans compte, 403 sans accès."""
     user = _request_user(request)
     if user is None:
-        raise HTTPException(401, "Connexion requise")
+        raise AccessDenied("connexion_requise")
     access = Access(user=user, profile=profile_for(user))
-    if access.organisation_suspended:
-        raise HTTPException(403, "L'espace de votre organisation est suspendu. Contactez processMate.")
-    if not access.member:
-        raise HTTPException(403, "Accès réservé aux membres de l'organisation.")
+    code = membership_denial(access)
+    if code:
+        raise AccessDenied(code)
     return access
 
 
@@ -451,7 +461,7 @@ def current_org(request: Request) -> Optional[str]:
         return None
     org = current_access(request).organisation_id
     if not org:
-        raise HTTPException(403, "Accès réservé aux membres de l'organisation.")
+        raise AccessDenied("pas_membre")
     return org
 
 
@@ -459,9 +469,9 @@ def require_platform_admin(request: Request) -> AuthUser:
     """Super-admin processMate (dans tous les modes d'AUTH_MODE)."""
     user = _request_user(request)
     if user is None:
-        raise HTTPException(401, "Connexion requise")
+        raise AccessDenied("connexion_requise")
     if not is_platform_admin(user):
-        raise HTTPException(403, "Réservé à l'administration de processMate.")
+        raise AccessDenied("reserve_plateforme")
     return user
 
 
@@ -495,10 +505,13 @@ def require_role(*roles: str):
         token = _token_from_header(request.headers.get("authorization", ""))
         user = _verify(token) if token else None
         if user is None:
-            raise HTTPException(401, "Connexion requise")
+            raise AccessDenied("connexion_requise")
         access = Access(user=user, profile=profile_for(user))
-        if not access.member or (wanted and access.role not in wanted):
-            raise HTTPException(403, "Action réservée à un administrateur.")
+        code = membership_denial(access)
+        if code:
+            raise AccessDenied(code)
+        if wanted and access.role not in wanted:
+            raise AccessDenied("reserve_admin" if wanted == frozenset({"admin"}) else "reserve_pilotage")
         return access
 
     return dependency

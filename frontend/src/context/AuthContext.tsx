@@ -37,7 +37,7 @@ export type Access = {
   member: boolean;
   /** rôle dans l'organisation (vocabulaire d'organisation, quel que soit le mode) */
   role: OrgRole | null;
-  /** active, invited, suspended, organisation_suspendue, indisponible */
+  /** active, invited, suspended, organisation_suspendue */
   status: string | null;
   /** administrateur de l'organisation */
   is_admin: boolean;
@@ -52,18 +52,23 @@ export type Access = {
   invitations: { id: string; organisation: string | null; role: OrgRole }[];
 };
 
-/** Droits impossibles à vérifier (backend injoignable) : aucun accès, mais pas « en attente » */
-const NO_ACCESS: Access = {
-  member: false, role: null, status: 'indisponible', is_admin: false, can_manage_campaigns: false,
-  read_only: false, is_platform_admin: false, organisations_mode: false, organisation: null, invitations: [],
-};
+/**
+ * Droits impossibles à lire : ils sont inconnus, ni accordés ni refusés.
+ * - injoignable : le serveur ne répond pas (redémarrage, réseau) ; Réessayer relit les droits ;
+ * - session_expiree : le serveur ne reconnaît plus la session ; il faut se reconnecter.
+ */
+export type AccessProblem = 'injoignable' | 'session_expiree';
+type MeResult = 'ok' | AccessProblem;
 
 type AuthContextType = {
   user: User | null;
   session: Session | null;
   profile: UserProfile | null;
-  /** null tant que /api/me n'a pas répondu */
+  /** null tant que /api/me n'a pas répondu (ou s'il n'a pas pu répondre : voir accessProblem) */
   access: Access | null;
+  /** pourquoi les droits sont inconnus ; null quand ils sont lus */
+  accessProblem: AccessProblem | null;
+  /** relit les droits (Réessayer) */
   refreshAccess: () => Promise<void>;
   loading: boolean;
   signIn: (email: string, password: string) => Promise<{ error: string | null }>;
@@ -83,27 +88,43 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [access, setAccess] = useState<Access | null>(null);
-  /** les droits n'ont pas pu être lus (serveur injoignable) : on les relit au retour sur l'onglet */
-  const meFailedRef = useRef(false);
+  const [accessProblem, setAccessProblem] = useState<AccessProblem | null>(null);
+  /** serveur injoignable : on relit les droits au retour sur l'onglet */
+  const problemRef = useRef<AccessProblem | null>(null);
+  problemRef.current = accessProblem;
   useEffect(() => {
     const retry = () => {
-      if (!meFailedRef.current || document.visibilityState !== 'visible') return;
-      fetchMe().then(ok => { if (ok) meFailedRef.current = false; });
+      if (problemRef.current !== 'injoignable' || document.visibilityState !== 'visible') return;
+      void fetchMe();
     };
     window.addEventListener('focus', retry);
     document.addEventListener('visibilitychange', retry);
-    return () => { window.removeEventListener('focus', retry); document.removeEventListener('visibilitychange', retry); };
+    // Un refus du serveur pendant le travail (manager/access_denials.py) : session expirée, ou droits
+    // changés entre-temps (compte suspendu, retiré de l'organisation) qu'on relit pour afficher l'état juste
+    const onDenied = (e: Event) => {
+      const code = (e as CustomEvent<{ code?: string }>).detail?.code;
+      if (code === 'session_expiree') { setAccess(null); setAccessProblem('session_expiree'); }
+      else if (code === 'pas_membre' || code === 'compte_suspendu' || code === 'organisation_suspendue') void fetchMe();
+    };
+    window.addEventListener('processmate:access-denied', onDenied);
+    return () => {
+      window.removeEventListener('focus', retry);
+      document.removeEventListener('visibilitychange', retry);
+      window.removeEventListener('processmate:access-denied', onDenied);
+    };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [loading, setLoading] = useState(true);
 
-  /** Profil + droits via le backend ; true si la réponse a été exploitée. */
-  const fetchMe = async (): Promise<boolean> => {
+  /** Profil + droits via le backend. Une réponse lue efface le problème ; sinon on dit lequel. */
+  const fetchMe = async (): Promise<MeResult> => {
     try {
       const controller = new AbortController();
       const tid = setTimeout(() => controller.abort(), 6_000);
       const res = await fetch(API_CONFIG.getFullUrl('/api/me'), { signal: controller.signal });
       clearTimeout(tid);
-      if (!res.ok) return false;
+      // 401 : le serveur répond et ne reconnaît pas la session ; toute autre erreur : il ne peut pas répondre
+      if (res.status === 401) { setAccess(null); setAccessProblem('session_expiree'); return 'session_expiree'; }
+      if (!res.ok) return 'injoignable';
       const me = await res.json();
       setAccess({
         member: !!me.member, role: me.role ?? null, status: me.status ?? null, is_admin: !!me.is_admin,
@@ -112,10 +133,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         organisation: me.organisation ?? null,
         invitations: Array.isArray(me.invitations) ? me.invitations : [],
       });
+      setAccessProblem(null);
       if (me.profile) setProfile(me.profile as UserProfile);
-      return true;
+      return 'ok';
     } catch {
-      return false;
+      return 'injoignable';
     }
   };
 
@@ -124,11 +146,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     // on réessaie avant de conclure, puis on relira les droits au retour sur l'onglet
     for (const wait of [0, 2_000, 5_000]) {
       if (wait) await new Promise(r => setTimeout(r, wait));
-      if (await fetchMe()) return;
+      const result = await fetchMe();
+      if (result !== 'injoignable') return;
     }
-    meFailedRef.current = true;
-    // Backend injoignable : lecture directe de sa propre ligne (droits inconnus → aucun)
-    setAccess(NO_ACCESS);
+    // Serveur injoignable : droits inconnus (ni accès ni refus) ; le nom vient de sa propre ligne
+    setAccess(null);
+    setAccessProblem('injoignable');
     const withTimeout = (p: Promise<{ data: any }>): Promise<{ data: any }> =>
       Promise.race([p, new Promise<{ data: null }>(r => setTimeout(() => r({ data: null }), 5_000))]);
     try {
@@ -190,7 +213,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         void (async () => {
           try {
             if (session?.user) await fetchProfile(session.user.id, session.user.email ?? undefined);
-            else { setProfile(null); setAccess(null); }
+            else { setProfile(null); setAccess(null); setAccessProblem(null); }
           } finally {
             setLoading(false);
           }
@@ -262,12 +285,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setAccessToken(null);
     setProfile(null);
     setAccess(null);
+    setAccessProblem(null);
   };
 
   const refreshAccess = async () => { if (user) await fetchMe(); };
 
   return (
-    <AuthContext.Provider value={{ user, session, profile, access, refreshAccess, loading, signIn, signUp, signOut, updateProfile }}>
+    <AuthContext.Provider value={{ user, session, profile, access, accessProblem, refreshAccess, loading, signIn, signUp, signOut, updateProfile }}>
       {children}
     </AuthContext.Provider>
   );

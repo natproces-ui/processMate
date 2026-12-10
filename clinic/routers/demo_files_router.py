@@ -18,6 +18,7 @@ from fastapi import APIRouter, Depends, File, Header, HTTPException, UploadFile
 from fastapi.responses import Response
 
 from database.supabase_client import get_supabase
+from manager.access_denials import AccessDenied
 from manager.auth import require_user
 
 logger = logging.getLogger(__name__)
@@ -35,7 +36,7 @@ def require_admin(authorization: str = Header(default="")) -> str:
     db = get_supabase()
     profile = db.table("user_profiles").select("global_role").eq("id", user.id).execute().data
     if not profile or profile[0].get("global_role") != "admin":
-        raise HTTPException(403, "Réservé aux administrateurs")
+        raise AccessDenied("reserve_admin")
     return user.id
 
 

@@ -24,7 +24,7 @@ const SttPanel = dynamic(() => import('@/components/processmate/SttPanel'), {
 });
 
 export default function ChatHome() {
-    const { user, loading, access } = useAuth();
+    const { user, loading, access, accessProblem } = useAuth();
     const member = !!access?.member;
     const [panelKey, setPanelKey] = useState(0);
     const [activeId, setActiveId] = useState<string | null>(null);
@@ -143,7 +143,8 @@ export default function ChatHome() {
     };
 
     // Membre arrivé sur l'adresse nue : son accueil (le chat reste à un clic : « Nouvelle conversation »)
-    const goHome = toHome && !!user && (access === null || !!access?.member);
+    // droits encore en lecture : on attend ; droits inconnus (serveur injoignable) : le chat, qui le dit
+    const goHome = toHome && !!user && ((access === null && !accessProblem) || !!access?.member);
     useEffect(() => {
         if (toHome && access?.member) window.location.replace('/espace');
     }, [toHome, access?.member]);

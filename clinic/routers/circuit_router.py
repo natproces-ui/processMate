@@ -25,6 +25,7 @@ from pydantic import BaseModel, Field
 from manager import access_control as ac
 from manager import campaign_flow as flow
 from manager.access_control import Access, current_access
+from manager.access_denials import AccessDenied
 
 router = APIRouter(prefix="/api", tags=["Circuit"])
 
@@ -171,5 +172,5 @@ def treat(prop_id: str, body: Treatment, access: Access) -> Dict[str, Any]:
 @router.post("/propositions/{prop_id}/traiter")
 def treat_proposition(prop_id: str, body: Treatment, access: Access = Depends(current_access)):
     if access.role not in ac.MANAGERS:
-        raise HTTPException(403, "Réservé au pilotage (admin, pilote).")
+        raise AccessDenied("reserve_pilotage")
     return treat(prop_id, body, access)

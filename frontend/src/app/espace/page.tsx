@@ -21,6 +21,7 @@ import { CONVERSATIONS_ENABLED, conversationsApi, type ConversationSummary } fro
 import { setPendingTurn } from '@/lib/pendingTurn';
 import StartComposer from '@/components/home/StartComposer';
 import { editorHref } from '@/lib/procedureViews';
+import { DeniedCard } from '@/components/auth/AccessMessages';
 
 export default function EspacePage() {
     return (
@@ -43,7 +44,7 @@ const ACCEPT = '.pdf,.docx,.pptx,.xlsx,.xlsm,.csv,.txt,.md,.sql,.cbl,.cob,.cpy,.
 const card = 'rounded-xl border border-neutral-200 p-4';
 
 function Espace() {
-    const { access, profile } = useAuth();
+    const { access, accessProblem, profile } = useAuth();
     const [home, setHome] = useState<HomeData | null>(null);
     const [recent, setRecent] = useState<ConversationSummary[] | null>(null);
     const [error, setError] = useState<string | null>(null);
@@ -54,8 +55,9 @@ function Espace() {
         else setRecent([]);
     }, []);
 
+    if (accessProblem) return null;  // droits inconnus : le bandeau sous l'en-tête le dit
     if (access && !access.member) {
-        return <p className="mx-auto max-w-3xl px-4 py-8 text-sm text-neutral-700">L’espace de l’organisation est réservé à ses membres.</p>;
+        return <div className="flex justify-center px-4 py-10"><DeniedCard access={access} invitationsInMenu /></div>;
     }
     const firstName = (profile?.display_name || profile?.full_name || '').split(' ')[0];
     const p = home?.pilotage;

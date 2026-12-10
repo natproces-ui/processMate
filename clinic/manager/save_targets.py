@@ -100,10 +100,9 @@ def enforce_write(request, procedure_id: str) -> None:
     me = (access.profile or {}).get("id") or user.id
     if can_write(procedure_id, me, access.role):
         return
-    message = "Vous ne pouvez enregistrer que les procédures dont vous êtes responsable (R) ou approbateur (A)."
     if mode == "enforce":
-        from fastapi import HTTPException
-        raise HTTPException(403, message)
+        from manager.access_denials import AccessDenied
+        raise AccessDenied("ecriture_reservee")
     logger.warning(f"[report] enregistrement refusé en mode enforce : {me[:8]} sur {procedure_id[:8]} ({access.role})")
 
 

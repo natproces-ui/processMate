@@ -7,8 +7,9 @@
  * un seul point d'installation évite d'oublier un appel parmi les dizaines existants.
  * Les requêtes vers d'autres domaines (Supabase, etc.) ne sont jamais modifiées.
  *
- * Un 401/403 du backend est signalé par l'événement « processmate:access-denied » pour
- * que l'interface puisse proposer de se reconnecter.
+ * Un 401/403 du backend est signalé par l'événement « processmate:access-denied », avec le
+ * code stable du refus (manager/access_denials.py : session_expiree, pas_membre…) : AuthContext
+ * y lit une session expirée ou des droits changés, sans dépendre du texte.
  */
 import { API_CONFIG } from '@/lib/api-config';
 import { getAuthHeaders } from '@/lib/authHeaders';
@@ -36,9 +37,12 @@ export function installApiAuth(): void {
         }
         const response = await original(input, { ...init, headers });
         if (response.status === 401 || response.status === 403) {
-            window.dispatchEvent(new CustomEvent('processmate:access-denied', {
-                detail: { status: response.status, url },
-            }));
+            const status = response.status;
+            // copie lue à part : l'appelant garde le corps intact
+            void response.clone().json().catch(() => null).then((body: { code?: unknown } | null) => {
+                const code = typeof body?.code === 'string' ? body.code : undefined;
+                window.dispatchEvent(new CustomEvent('processmate:access-denied', { detail: { status, url, code } }));
+            });
         }
         return response;
     };

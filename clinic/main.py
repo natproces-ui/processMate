@@ -86,7 +86,16 @@ from database.org_scope import OrgScopeError  # noqa: E402
 @app.exception_handler(OrgScopeError)
 async def org_scope_error(_request, exc: OrgScopeError):
     logger.warning(f"Cloisonnement : {exc}")
-    return JSONResponse(status_code=403, content={"detail": "Accès réservé aux membres de l'organisation."})
+    return access_denials.response("pas_membre")
+
+
+# Refus d'accès des routeurs : le texte reste dans « detail », le code stable s'y ajoute.
+from manager import access_denials  # noqa: E402
+
+
+@app.exception_handler(access_denials.AccessDenied)
+async def access_denied(_request, exc: access_denials.AccessDenied):
+    return access_denials.response(exc.code)
 
 
 # Contrôle d'accès (manager/access_control.py) : entre le niveau de traitement et CORS.

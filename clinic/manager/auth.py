@@ -17,7 +17,9 @@ import time
 from dataclasses import dataclass
 from typing import Dict, Optional, Tuple
 
-from fastapi import Header, HTTPException
+from fastapi import Header
+
+from manager.access_denials import AccessDenied
 
 logger = logging.getLogger(__name__)
 
@@ -64,12 +66,12 @@ def get_optional_user(authorization: str = Header(default="")) -> Optional[AuthU
         return None
     user = _verify(token)
     if not user:
-        raise HTTPException(401, "Session invalide ou expirée. Reconnectez-vous.")
+        raise AccessDenied("session_expiree")
     return user
 
 
 def require_user(authorization: str = Header(default="")) -> AuthUser:
     user = get_optional_user(authorization)
     if not user:
-        raise HTTPException(401, "Connexion requise")
+        raise AccessDenied("connexion_requise")
     return user

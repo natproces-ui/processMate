@@ -179,7 +179,7 @@ export default function SttPanel({ workflowId, onBack, currentActorId, fromClini
     const exportAllowed = !guestMode || GUEST_EXPORT_ENABLED;
     /** Le backend refuse l'enregistrement aux invités et aux comptes non membres : on ne le propose pas */
     const canSave = !guestMode && librarySave;
-    const { access } = useAuth();
+    const { access, accessProblem } = useAuth();
     const [versionsOpen, setVersionsOpen] = useState(false);
     // Panneau « Cette conversation » : sorties (procédures, état, versions) et sources utilisées
     const [convPanelOpen, setConvPanelOpen] = useState(false);
@@ -1734,7 +1734,8 @@ export default function SttPanel({ workflowId, onBack, currentActorId, fromClini
                             <span>pour conserver ce travail.</span>
                         </div>
                     )}
-                    {!guestMode && !librarySave && (
+                    {/* droits inconnus (serveur injoignable) : la barre du haut le dit, on n'annonce pas un refus */}
+                    {!guestMode && !librarySave && !accessProblem && (
                         <div className="shrink-0 bg-slate-100 border-b border-slate-200 px-4 py-2 text-xs text-slate-600">
                             Votre travail est conservé dans cette conversation. L&apos;enregistrement dans le référentiel de
                             l&apos;organisation demande un accès membre, donné par un administrateur.

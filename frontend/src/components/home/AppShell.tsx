@@ -19,6 +19,7 @@ import { projectsApi, type Project } from '@/lib/projectsApi';
 import { inboxApi } from '@/lib/inboxApi';
 import OnboardingCard from '@/components/home/OnboardingCard';
 import InvitationBanner from '@/components/home/InvitationBanner';
+import { ProblemNotice } from '@/components/auth/AccessMessages';
 import { ConversationHeader, ConversationRow, SearchDialog } from '@/components/home/ConversationItems';
 import {
     Zap, SquarePen, FolderKanban, FileText, CheckSquare, Megaphone, BarChart3, PenTool, Search,
@@ -85,7 +86,7 @@ export default function AppShell({
     children, headerLeft, crumbs, activeConversationId = null, onOpenConversation, onNewConversation,
     onConversationDeleted, refreshKey = 0, activeNav,
 }: AppShellProps) {
-    const { user, signOut, access, profile } = useAuth();
+    const { user, signOut, access, accessProblem, profile } = useAuth();
     const member = !!access?.member;
     const persistent = CONVERSATIONS_ENABLED && !!user;
     const [navOpen, setNavOpen] = useState(false);
@@ -448,6 +449,7 @@ export default function AppShell({
                         )}
                     </div>
                 </header>
+                {user && accessProblem && <ProblemNotice problem={accessProblem} />}
                 {children}
             </div>
             {searchOpen && <SearchDialog onClose={() => setSearchOpen(false)} onOpen={openConv} />}

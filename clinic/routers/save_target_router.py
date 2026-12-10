@@ -23,6 +23,7 @@ from pydantic import BaseModel, Field
 from manager import access_control as ac
 from manager import save_targets as st
 from manager.access_control import Access, current_access
+from manager.access_denials import AccessDenied
 
 router = APIRouter(prefix="/api/enregistrement", tags=["Enregistrement"])
 
@@ -61,7 +62,7 @@ def attach_slot(item_id: str, access: Access = Depends(current_access)):
     me = _me(access)
     mine = st.my_write_procedures(me) if slot.get("procedure_id") else set()
     if access.role not in ac.MANAGERS and not (access.role == "contributeur" and st._slot_is_mine(slot, me, mine)):
-        raise HTTPException(403, "Vous n'êtes ni R ni A sur cette procédure.")
+        raise AccessDenied("ecriture_reservee")
     if slot.get("procedure_id"):
         return {"procedure_id": slot["procedure_id"], "titre": slot.get("procedure_nom")}
     wf = create_procedure_shell(slot.get("procedure_nom") or "Procédure", slot.get("procedure_ref") or None,
@@ -119,7 +120,7 @@ def new_procedure(body: NewProcedure, access: Access = Depends(current_access)):
         return {"resultat": "creee", "procedure_id": wf["id"], "titre": titre}
 
     if access.role != "contributeur":
-        raise HTTPException(403, "Votre rôle ne permet pas de proposer une procédure.")
+        raise AccessDenied("proposition_reservee")
     if not body.workflow_json:
         raise HTTPException(400, "La procédure proposée est vide.")
     cible = {"taxonomy_id": body.taxonomy_id, "campaign_id": body.campaign_id, "chemin": chemin,

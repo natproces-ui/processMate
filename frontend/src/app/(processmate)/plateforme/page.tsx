@@ -187,7 +187,8 @@ export default function PlateformePage() {
 }
 
 function Plateforme() {
-    const { access } = useAuth();
+    const { access, accessProblem } = useAuth();
+    if (accessProblem) return null;  // droits inconnus : le bandeau sous l'en-tête d'AppShell le dit
     if (access === null) {
         return <div className="h-full flex items-center justify-center"><Loader2 className="w-6 h-6 animate-spin text-blue-500" /></div>;
     }
