@@ -25,7 +25,7 @@ import { useAuth } from '@/context/AuthContext';
 import {
     ArrowUp, ArrowDown, Paperclip, X, FileText, Image as ImageIcon,
     Loader2, PenLine, Plus, ChevronDown, ChevronUp,
-    Sparkles, HelpCircle, Code, Mic, Square, CheckCircle2, AlertCircle, CircleStop, PanelLeftClose, Copy, Check, RotateCcw, Pencil, ArrowUpRight, Workflow, Presentation, FolderOpen, Undo2, Save, Download, History, MessageSquare
+    Sparkles, HelpCircle, Code, Mic, Square, CheckCircle2, AlertCircle, CircleStop, PanelLeftClose, Maximize2, Copy, Check, RotateCcw, Pencil, ArrowUpRight, Workflow, Presentation, FolderOpen, Undo2, Save, Download, History, MessageSquare
 } from 'lucide-react';
 
 // ─────────────────────────────────────────────────────────────
@@ -181,6 +181,8 @@ interface ChatInterfaceProps {
     variant?: 'inline' | 'sidebar';
     /** Masquer l’assistant (mode colonne) */
     onCollapse?: () => void;
+    /** colonne de chat : agrandir la conversation (écran du chat, la procédure à côté) */
+    onExpand?: () => void;
     /** Fichiers envoyés (pour la capture d'annexes à l'export) */
     onFilesSent?: (files: File[]) => void;
     /** Clic sur « étape N » dans une réponse : surligner ces étapes dans le tableau */
@@ -274,6 +276,7 @@ export default function ChatInterface({
     onDownloadAll,
     variant = 'inline',
     onCollapse,
+    onExpand,
     onFilesSent,
     onFocusSteps,
     onOpenProcedure,
@@ -1186,6 +1189,12 @@ export default function ChatInterface({
                             className="p-1.5 rounded-lg text-neutral-900 hover:bg-neutral-100 disabled:opacity-40"
                             title="Nouvelle conversation" aria-label="Nouvelle conversation">
                             <PenLine className="w-4 h-4" />
+                        </button>
+                    )}
+                    {isSidebar && onExpand && (
+                        <button type="button" onClick={onExpand} title="Agrandir la conversation" aria-label="Agrandir la conversation"
+                            className="p-1.5 rounded-lg text-neutral-900 hover:bg-neutral-100">
+                            <Maximize2 className="w-4 h-4" />
                         </button>
                     )}
                     {isSidebar && onCollapse && (

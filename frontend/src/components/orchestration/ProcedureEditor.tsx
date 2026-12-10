@@ -737,7 +737,7 @@ export default function ProcedureEditor({ procedure, hideHeader, onOpenProcedure
             <div className="flex-shrink-0 bg-white border-b border-slate-200 px-6">
                 {/* les vues, puis la version et la comparaison ; les onglets passent à la ligne plutôt que de se cacher */}
                 <div className="flex min-w-0 flex-wrap items-center gap-x-3">
-                    <div role="tablist" aria-label="Vue de la procédure" className="flex min-w-0 w-full flex-wrap items-center gap-x-1 md:w-auto md:flex-1">
+                    <div role="tablist" aria-label="Vue de la procédure" className="flex min-w-0 w-full flex-wrap items-center md:w-auto md:flex-1">
                         {VIEWS.map(v => (
                             <button key={v.id} type="button" role="tab" aria-selected={activeSection === v.id} title={v.title}
                                 onClick={() => setActiveSection(v.id)} className={`py-3 text-sm ${tabClass(activeSection === v.id)}`}>
@@ -842,12 +842,10 @@ export default function ProcedureEditor({ procedure, hideHeader, onOpenProcedure
                                 className="flex items-center gap-1.5 rounded-lg bg-petrole px-3 py-1.5 text-xs font-medium text-white hover:opacity-90 disabled:opacity-50">
                                 {creatingTobe && <Loader2 className="h-3.5 w-3.5 animate-spin" />}Créer le TO BE
                             </button>
-                            {onOpenInChat && (
-                                <button type="button" onClick={() => onOpenInChat(chatHref(pair.asis.id, undefined, conv.conversationId))}
-                                    className="rounded-lg border border-petrole bg-white px-3 py-1.5 text-xs font-medium text-petrole hover:bg-petrole-tint">
-                                    Ouvrir à côté du chat
-                                </button>
-                            )}
+                            <button type="button" onClick={() => setChatOpen(true)}
+                                className="rounded-lg border border-petrole bg-white px-3 py-1.5 text-xs font-medium text-petrole hover:bg-petrole-tint">
+                                Le préparer avec le chat
+                            </button>
                         </div>
                     </div>
                 )}
@@ -1405,6 +1403,7 @@ export default function ProcedureEditor({ procedure, hideHeader, onOpenProcedure
                     <ChatInterface
                         variant="sidebar"
                         onCollapse={() => setChatOpen(false)}
+                        onExpand={onOpenInChat ? () => onOpenInChat(chatHref(procedure.id, VIEW_OF[activeSection] ?? (activeSection as ViewParam), conv.conversationId)) : undefined}
                         currentWorkflow={data}
                         currentEnrichments={enrichments}
                         currentProcedureMetadata={meta}

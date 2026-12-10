@@ -34,7 +34,7 @@ import {
 } from '@/lib/correctionsApi';
 import { useAuth } from '@/context/AuthContext';
 import type { ChatVersion } from '@/components/processmate/useEditorConversation';
-import { chatHref, readViewParam, type ViewParam } from '@/lib/procedureViews';
+import { readViewParam, type ViewParam } from '@/lib/procedureViews';
 import TaskActionBar from '@/components/orchestration/tasks/TaskActionBar';
 
 const ProcedureEditor = dynamic(
@@ -2555,13 +2555,7 @@ export default function WorkspaceShell({ openProcedureId, openView, openConversa
         )}
         <PenLine className="w-4 h-4 text-blue-500 shrink-0" />
         <span className="text-sm font-semibold text-gray-700 flex-1 truncate">{activeTab.procedureName ?? activeTab.procedureId}</span>
-        {(onOpenHref || onOpenStudio) && (
-          <button type="button" title="La même procédure, dans la même vue, à côté du chat"
-            onClick={() => onOpenHref ? onOpenHref(chatHref(activeTab.procedureId, editorViews[activeTab.procedureId], editorConvs[activeTab.procedureId])) : onOpenStudio?.(activeTab.procedureId)}
-            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-neutral-900 hover:bg-neutral-700 rounded-lg transition-colors shrink-0 ml-2">
-            <MessageSquare className="w-3.5 h-3.5" /> Ouvrir dans le chat
-          </button>
-        )}
+        {/* le chat de la procédure est dans l'éditeur (bouton « Chat ») ; l'agrandir mène à l'écran du chat */}
       </>
     );
 
