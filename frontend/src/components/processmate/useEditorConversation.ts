@@ -79,7 +79,7 @@ export function useEditorConversation(procedureId: string, current: () => Editor
     const onConversationChange = useCallback((id: string | null) => {
         conv.current = id;
         setConversationId(id);
-        if (!id) { mine.current = null; setProcs([]); return; }
+        if (!id) { mine.current = null; setProcs([]); setPending([]); setWorked(null); return; }
         conversationsApi.get(id).then(r => { if (conv.current === id && r.procedures) learn(r.procedures); }).catch(() => { /* reprise au prochain tour */ });
     }, [learn]);
 

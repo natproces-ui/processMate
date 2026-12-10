@@ -17,9 +17,9 @@ export const readViewParam = (v: string | null | undefined): ViewParam | undefin
 /** La vue à ouvrir dans le panneau à côté du chat (ses vues à lui) */
 export const sharedView = (v: ViewParam | undefined): SharedView => (v && SHARED.includes(v as SharedView) ? (v as SharedView) : 'ensemble');
 
-/** Adresse de la procédure dans l'éditeur de l'espace de travail */
-export const editorHref = (procedureId: string, view?: ViewParam) =>
-    `/orchestration?tab=workspace&procedure=${encodeURIComponent(procedureId)}${view && view !== 'ensemble' ? `&vue=${view}` : ''}`;
+/** Adresse de la procédure dans l'éditeur de l'espace de travail (avec la conversation de son chat, s'il y en a une) */
+export const editorHref = (procedureId: string, view?: ViewParam, conversationId?: string | null) =>
+    `/orchestration?tab=workspace&procedure=${encodeURIComponent(procedureId)}${view && view !== 'ensemble' ? `&vue=${view}` : ''}${conversationId ? `&c=${encodeURIComponent(conversationId)}` : ''}`;
 
 /** Adresse de la procédure à côté du chat */
 export const chatHref = (procedureId: string, view?: ViewParam, conversationId?: string | null) => {

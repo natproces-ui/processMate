@@ -326,13 +326,15 @@ function ProcessMateInner() {
     };
     const handleOpenProcedureFromTask = openInEditor;
     /** Procédure et vue affichées dans l'éditeur : l'adresse les reflète, sans nouvelle entrée d'historique */
-    const handleEditorChange = (procedureId: string | null, view?: ViewParam) => {
+    const handleEditorChange = (procedureId: string | null, view?: ViewParam, conversationId?: string | null) => {
         const params = new URLSearchParams(window.location.search);
         if (params.get('tab') !== 'workspace') return;
         const v = view && view !== 'ensemble' ? view : null;
-        if ((params.get('procedure') || null) === procedureId && (params.get('vue') || null) === (procedureId ? v : null)) return;
+        const c = procedureId ? conversationId ?? null : null;
+        if ((params.get('procedure') || null) === procedureId && (params.get('vue') || null) === (procedureId ? v : null) && (params.get('c') || null) === c) return;
         if (procedureId) params.set('procedure', procedureId); else params.delete('procedure');
         if (procedureId && v) params.set('vue', v); else params.delete('vue');
+        if (c) params.set('c', c); else params.delete('c');
         if (!procedureId) setWorkspaceProcedureId(null);
         window.history.replaceState(window.history.state, '', `/orchestration?${params.toString()}`);
     };
@@ -441,7 +443,7 @@ function ProcessMateInner() {
                                 </LazyPanel>
 
                                 <LazyPanel active={activeTab === 'workspace'}>
-                                    <WorkspaceShell openProcedureId={workspaceProcedureId} openView={searchParams.get('vue')}
+                                    <WorkspaceShell openProcedureId={workspaceProcedureId} openView={searchParams.get('vue')} openConversation={searchParams.get('c')}
                                         onNavigateBack={() => handleTabChange('procedures')}
                                         onOpenStudio={pid => handleOpenStudio(pid)}
                                         onOpenHref={href => router.push(href)}

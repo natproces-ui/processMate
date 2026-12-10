@@ -107,6 +107,10 @@ interface Props {
     /** vue ouverte (adresse ?vue=), et changement de vue à refléter dans l'adresse */
     initialView?: string | null;
     onViewChange?: (view: ViewParam) => void;
+    /** conversation du chat à rouvrir (adresse ?c=, onglet rouvert) : le chat s'ouvre dessus */
+    initialConversationId?: string | null;
+    /** conversation ouverte dans le chat (l'adresse la reflète) */
+    onConversationChange?: (id: string | null) => void;
 }
 
 /** Vue de l'adresse ↔ rubrique de l'éditeur */
@@ -119,7 +123,7 @@ const enrichmentsMap = (raw: Record<string, unknown> | null | undefined) => {
     return map;
 };
 
-export default function ProcedureEditor({ procedure, hideHeader, onOpenProcedure, onOpenInChat, chatVersion, onSaved, initialView, onViewChange }: Props) {
+export default function ProcedureEditor({ procedure, hideHeader, onOpenProcedure, onOpenInChat, chatVersion, onSaved, initialView, onViewChange, initialConversationId, onConversationChange }: Props) {
 
     // ─── Données ──────────────────────────────────────────────
     // la version laissée par le chat, s'il y en a une à relire ; sinon le référentiel
@@ -144,7 +148,7 @@ export default function ProcedureEditor({ procedure, hideHeader, onOpenProcedure
     useEffect(() => { onViewChangeRef.current?.(VIEW_OF[activeSection] ?? (activeSection as ViewParam)); }, [activeSection]);
     // section quittée pour « Comparer » : on y revient en fermant la comparaison
     const beforeCompare = useRef<Section>('ensemble');
-    const [chatOpen, setChatOpen] = useState(false);
+    const [chatOpen, setChatOpen] = useState(!!initialConversationId);
     const [chatMounted, setChatMounted] = useState(false);
     useEffect(() => { if (chatOpen) setChatMounted(true); }, [chatOpen]);
     const [editorFullscreen, setEditorFullscreen] = useState(false);
@@ -1409,6 +1413,8 @@ export default function ProcedureEditor({ procedure, hideHeader, onOpenProcedure
                         onError={showError}
                         onSuccess={showSuccess}
                         procedureId={procedure?.id}
+                        initialConversationId={initialConversationId}
+                        showTitle
                         restoreGenerated={false}
                         insertText={chatText}
                         onCheckpoint={takeSnapshot}
@@ -1420,6 +1426,7 @@ export default function ProcedureEditor({ procedure, hideHeader, onOpenProcedure
                         onSelectProcedure={openChatProcedure}
                         onPickProcedure={() => setPickerOpen(true)}
                         {...conv.chatProps}
+                        onConversationChange={id => { conv.chatProps.onConversationChange(id); onConversationChange?.(id); }}
                     />
                 </aside>
             )}

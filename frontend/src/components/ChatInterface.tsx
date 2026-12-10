@@ -11,7 +11,9 @@ import { getAuthHeaders } from '@/lib/authHeaders';
 import { GUEST_LIMITS } from '@/lib/features';
 import { guestStore, GUEST_CONVERSATION_KEY } from '@/lib/guestStore';
 import type { WebSearch } from '@/lib/conversationsApi';
-import { CONVERSATIONS_ENABLED, conversationsApi, readConversationParam, writeConversationParam, type ConversationSource, type StoredMessage, type StoredProcedure } from '@/lib/conversationsApi';
+import { CONVERSATIONS_ENABLED, conversationsApi, readConversationParam, writeConversationParam, type ConversationSource, type ConversationSummary, type StoredMessage, type StoredProcedure } from '@/lib/conversationsApi';
+import { ConversationHeader } from '@/components/home/ConversationItems';
+import { RowMenu, timeAgo } from '@/components/home/ui';
 import { processingLevelHeaders, type ProcessingLevel } from '@/lib/processing-level';
 import ProcessingLevelSelector from '@/components/processmate/ProcessingLevelSelector';
 import MiniMarkdown from '@/components/shared/MiniMarkdown';
@@ -23,7 +25,7 @@ import { useAuth } from '@/context/AuthContext';
 import {
     ArrowUp, ArrowDown, Paperclip, X, FileText, Image as ImageIcon,
     Loader2, PenLine, Plus, ChevronDown, ChevronUp,
-    Sparkles, HelpCircle, Code, Mic, Square, CheckCircle2, AlertCircle, CircleStop, PanelLeftClose, Copy, Check, RotateCcw, Pencil, ArrowUpRight, Workflow, Presentation, FolderOpen, Undo2, Save, Download
+    Sparkles, HelpCircle, Code, Mic, Square, CheckCircle2, AlertCircle, CircleStop, PanelLeftClose, Copy, Check, RotateCcw, Pencil, ArrowUpRight, Workflow, Presentation, FolderOpen, Undo2, Save, Download, History, MessageSquare
 } from 'lucide-react';
 
 // ─────────────────────────────────────────────────────────────
@@ -210,6 +212,11 @@ interface ChatInterfaceProps {
     restoreGenerated?: boolean;
     /** Refléter la conversation dans l'URL (?c=) — un seul chat par page doit le faire */
     syncUrl?: boolean;
+    /** Conversation à rouvrir à l'ouverture (l'hôte la garde, par exemple dans son adresse) ; sinon ?c= (syncUrl),
+     *  sinon la dernière conversation sur la procédure, reprise en le disant */
+    initialConversationId?: string | null;
+    /** Titre de la conversation (renommable) en tête du chat, quand la page ne l'affiche pas déjà */
+    showTitle?: boolean;
     /** Projet de la conversation créée (lot 4) */
     projectId?: string;
     /** Invité : garder la conversation dans le navigateur et appliquer les limites avant envoi */
@@ -279,6 +286,8 @@ export default function ChatInterface({
     onSourcesChange,
     restoreGenerated = true,
     syncUrl = false,
+    initialConversationId,
+    showTitle = false,
     projectId,
     guestPersistence = false,
     onCheckpoint,
@@ -313,6 +322,12 @@ export default function ChatInterface({
     // Conversations enregistrées : drapeau + utilisateur connecté. Sinon, comportement d'avant.
     const persistent = CONVERSATIONS_ENABLED && !!user;
     const [conversationId, setConversationIdState] = useState<string | null>(null);
+    /** la conversation ouverte (titre affiché) */
+    const [conversation, setConversationSummary] = useState<ConversationSummary | null>(null);
+    /** conversation reprise d'elle-même à l'ouverture de la procédure : on le dit, avec de quoi repartir de zéro */
+    const [resumed, setResumed] = useState<ConversationSummary | null>(null);
+    /** les conversations de l'utilisateur sur cette procédure, de la plus récente à la plus ancienne */
+    const [procedureConversations, setProcedureConversations] = useState<ConversationSummary[]>([]);
     const conversationIdRef = useRef<string | null>(null);
     const [sources, setSources] = useState<ConversationSource[]>([]);
     /** fichiers désignés comme modèles de style par l'aiguillage */
@@ -418,6 +433,7 @@ export default function ChatInterface({
     const setConversation = (id: string | null) => {
         conversationIdRef.current = id;
         setConversationIdState(id);
+        if (!id) setConversationSummary(null);
         if (id) setSessionId(id); // la conversation sert de session au Studio
         if (syncUrl) writeConversationParam(id);
         onConversationChange?.(id);
@@ -499,14 +515,17 @@ export default function ChatInterface({
             // sinon, anciennes conversations : celles produites au fil des messages
             const saved = restoreGenerated && onRestoreProcedures && data.procedures?.length ? data.procedures : null;
             showStored(data.messages, false, !!saved);
+            setConversationSummary(data.conversation);
             setSources(data.sources);
             setReferences(data.references || []);
             setConversation(id);
             // après setConversation : les procédures reprises appartiennent à cette conversation
             if (saved) onRestoreProcedures!(saved, data.active_procedure ?? null, !!data.procedures_serveur);
+            return true;
         } catch (err: unknown) {
             if (syncUrl) writeConversationParam(null);
             onError(`Conversation introuvable : ${err instanceof Error ? err.message : ''}`.trim());
+            return false;
         }
     };
 
@@ -530,11 +549,19 @@ export default function ChatInterface({
         if (!persistent || loadedConversationRef.current) return;
         loadedConversationRef.current = true;
         (async () => {
-            let id = syncUrl ? readConversationParam() : null;
-            if (!id && procedureId) id = (await conversationsApi.latestForProcedure(procedureId).catch(() => null))?.id ?? null;
-            if (id) await openConversation(id);
+            let id = initialConversationId || (syncUrl ? readConversationParam() : null);
+            let latest: ConversationSummary | null = null;
+            if (!id && procedureId) { latest = await conversationsApi.latestForProcedure(procedureId).catch(() => null); id = latest?.id ?? null; }
+            if (id && await openConversation(id) && latest) setResumed(latest);
         })();
     }, [persistent, procedureId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+    useEffect(() => {
+        if (!persistent || !procedureId) { setProcedureConversations([]); return; }
+        let live = true;
+        conversationsApi.list({ procedureId, limit: 20 }).then(l => { if (live) setProcedureConversations(l); }).catch(() => { /* liste facultative */ });
+        return () => { live = false; };
+    }, [persistent, procedureId, conversationId, conversation?.title]);
 
     // ── Mode invité : la conversation reste dans ce navigateur ──
     const guestRestoreStartedRef = useRef(false);
@@ -740,6 +767,7 @@ export default function ChatInterface({
                 }
                 break;
             case 'conversation_title':
+                if (ev.title) setConversationSummary(c => c ? { ...c, title: ev.title } : c);
                 // vrai titre trouvé par le serveur : en-tête et barre latérale se mettent à jour
                 if (conversationIdRef.current && typeof window !== 'undefined') {
                     window.dispatchEvent(new CustomEvent('processmate:conversation', { detail: { id: conversationIdRef.current, title: ev.title } }));
@@ -955,6 +983,7 @@ export default function ChatInterface({
             createdAt: new Date(),
         }]);
         if (overrideInput === undefined) setInput('');
+        setResumed(null);
         if (textareaRef.current) textareaRef.current.style.height = 'auto';
 
         let sid = sessionId;
@@ -963,6 +992,7 @@ export default function ChatInterface({
                 const created = await conversationsApi.create({ procedure_ids: procedureId ? [procedureId] : [], project_id: projectId || null });
                 sid = created.id;
                 setConversation(created.id);
+                setConversationSummary(created);
             } catch (err: unknown) {
                 onError(`Conversation non enregistrée : ${err instanceof Error ? err.message : ''}`);
             }
@@ -1087,6 +1117,7 @@ export default function ChatInterface({
         setInput('');
         setAttachedFiles([]);
         setCollapsed(false);
+        setResumed(null);
         onNewConversation?.();
         setSessionId(null);
         setSources([]);
@@ -1096,6 +1127,16 @@ export default function ChatInterface({
         await initSession();
         requestAnimationFrame(() => textareaRef.current?.focus());
     };
+
+    /** Passer à une autre conversation sur la procédure : l'écran la reprend telle qu'elle a été laissée */
+    const switchConversation = async (id: string) => {
+        if (loading || id === conversationIdRef.current) return;
+        setResumed(null); setInput(''); setAttachedFiles([]);
+        onNewConversation?.();
+        await openConversation(id);
+    };
+    const otherConversations = procedureConversations.filter(c => c.id !== conversationId);
+    const shortTitle = (t: string) => t.length > 42 ? `${t.slice(0, 41)}…` : t;
 
     // ─────────────────────────────────────────────────────────
     // RENDER
@@ -1117,10 +1158,29 @@ export default function ChatInterface({
             )}
             {/* Pas de bandeau « Assistant » (comme Claude / ChatGPT) : deux icônes discrètes */}
             <div className={isSidebar ? 'shrink-0 flex h-10 items-center justify-end gap-0.5 bg-white px-2' : 'flex flex-wrap items-center justify-between gap-2 mb-2 px-1'}>
+                {isSidebar && showTitle && conversation && (
+                    <div className="mr-auto min-w-0">
+                        <ConversationHeader key={conversation.id} conv={conversation}
+                            onChanged={c => {
+                                if (!c) { void newSession(); return; }
+                                setConversationSummary(c);
+                                window.dispatchEvent(new CustomEvent('processmate:conversation', { detail: { id: c.id, title: c.title } }));
+                            }} />
+                    </div>
+                )}
                 {!isSidebar && (
                     <h3 className="text-sm font-semibold text-neutral-900 truncate">{messages.length > 0 ? 'Conversation' : 'Que souhaitez-vous formaliser ?'}</h3>
                 )}
                 <div className="flex items-center gap-0.5">
+                    {otherConversations.length > 0 && (
+                        <RowMenu label="Conversations sur cette procédure" align="right"
+                            trigger={<History className="w-4 h-4" />} triggerClassName="p-1.5 rounded-lg text-neutral-900 hover:bg-neutral-100"
+                            items={otherConversations.map((c, i) => ({
+                                heading: i === 0 ? 'Autres conversations sur cette procédure' : undefined,
+                                label: `${shortTitle(c.title)}, ${timeAgo(c.updated_at)}`, icon: <MessageSquare />,
+                                onSelect: () => { void switchConversation(c.id); },
+                            }))} />
+                    )}
                     {showNewConversation && (
                         <button type="button" onClick={newSession} disabled={loading || !initialized}
                             className="p-1.5 rounded-lg text-neutral-900 hover:bg-neutral-100 disabled:opacity-40"
@@ -1140,6 +1200,19 @@ export default function ChatInterface({
                     </button>}
                 </div>
             </div>
+            {resumed && resumed.id === conversationId && (
+                <div role="status" className="mx-2 mb-1 flex shrink-0 items-center gap-2 rounded-lg bg-neutral-100 px-3 py-1.5 text-xs text-neutral-700">
+                    <History className="w-3.5 h-3.5 shrink-0" />
+                    <span className="min-w-0 flex-1 truncate" title={resumed.title}>
+                        Conversation du {new Date(resumed.updated_at).toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' })} reprise
+                    </span>
+                    {/* toujours ici : c'est la façon de repartir de zéro sur cette procédure (la barre latérale, elle, la quitte) */}
+                    <button type="button" onClick={() => void newSession()} disabled={loading}
+                        className="shrink-0 font-medium text-petrole hover:underline disabled:opacity-40">Nouvelle conversation</button>
+                    <button type="button" onClick={() => setResumed(null)} aria-label="Masquer" title="Masquer"
+                        className="shrink-0 rounded p-0.5 hover:bg-neutral-200"><X className="w-3.5 h-3.5" /></button>
+                </div>
+            )}
             <div hidden={!isSidebar && collapsed} className={isSidebar ? 'flex-1 min-h-0 flex flex-col' : undefined}>
                 <div ref={messagesContainerRef} onScroll={onMessagesScroll} hidden={!isSidebar && messages.length === 0 && !loading}
                     className={isSidebar

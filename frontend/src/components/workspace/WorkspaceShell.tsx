@@ -2091,16 +2091,18 @@ function CampaignDetailPanel({
 
 // ─── WorkspaceShell ───────────────────────────────────────────
 
-export default function WorkspaceShell({ openProcedureId, openView, onNavigateBack, onOpenStudio, onOpenHref, onEditorChange }: {
+export default function WorkspaceShell({ openProcedureId, openView, openConversation, onNavigateBack, onOpenStudio, onOpenHref, onEditorChange }: {
   openProcedureId?: string | null;
   /** vue demandée par l'adresse (?vue=) pour la procédure ouverte */
   openView?: string | null;
+  /** conversation du chat de l'éditeur ouvert (?c=) */
+  openConversation?: string | null;
   onNavigateBack?: () => void;
   onOpenStudio?: (procedureId: string) => void;
   /** aller à une adresse de l'application (procédure à côté du chat, conversation) */
   onOpenHref?: (href: string) => void;
   /** procédure et vue affichées : reflétées dans l'adresse (lien copié = même procédure, même version, même vue) */
-  onEditorChange?: (procedureId: string | null, view?: ViewParam) => void;
+  onEditorChange?: (procedureId: string | null, view?: ViewParam, conversationId?: string | null) => void;
 }) {
   const { profile, access } = useAuth();
   const searchParams = useSearchParams();
@@ -2120,6 +2122,8 @@ export default function WorkspaceShell({ openProcedureId, openView, onNavigateBa
   const [editorViews, setEditorViews] = useState<Record<string, ViewParam>>(() => {
     const v = readViewParam(openView); return openProcedureId && v ? { [openProcedureId]: v } : {};
   });
+  /** conversation du chat de chaque onglet d'éditeur (par procédure) : rouverte en revenant sur l'onglet, et dans l'adresse */
+  const [editorConvs, setEditorConvs] = useState<Record<string, string>>(() => openProcedureId && openConversation ? { [openProcedureId]: openConversation } : {});
 
   // ── Left filter ───────────────────────────────────────────────
   const [leftFilter, setLeftFilter] = useState<LeftFilter | null>(null);
@@ -2280,15 +2284,16 @@ export default function WorkspaceShell({ openProcedureId, openView, onNavigateBa
   const onEditorChangeRef = useRef(onEditorChange); onEditorChangeRef.current = onEditorChange;
   useEffect(() => {
     const t = tabs.find(x => x.id === activeTabId);
-    if (t?.type === 'editor') onEditorChangeRef.current?.(t.procedureId, editorViews[t.procedureId]);
+    if (t?.type === 'editor') onEditorChangeRef.current?.(t.procedureId, editorViews[t.procedureId], editorConvs[t.procedureId] ?? null);
     else onEditorChangeRef.current?.(null);
-  }, [activeTabId, editorViews]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [activeTabId, editorViews, editorConvs]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Handle openProcedureId prop ───────────────────────────────
   useEffect(() => {
     if (!openProcedureId) return;
     const v = readViewParam(openView);
     if (v) setEditorViews(prev => prev[openProcedureId] === v ? prev : { ...prev, [openProcedureId]: v });
+    if (openConversation) setEditorConvs(prev => prev[openProcedureId] === openConversation ? prev : { ...prev, [openProcedureId]: openConversation });
     const tabId = `editor-${openProcedureId}`;
     if (tabs.some(t => t.id === tabId)) { setActiveTabId(tabId); return; }
     orchestrationApi.getProcedure(openProcedureId).then(res => {
@@ -2551,7 +2556,7 @@ export default function WorkspaceShell({ openProcedureId, openView, onNavigateBa
         <span className="text-sm font-semibold text-gray-700 flex-1 truncate">{activeTab.procedureName ?? activeTab.procedureId}</span>
         {(onOpenHref || onOpenStudio) && (
           <button type="button" title="La même procédure, dans la même vue, à côté du chat"
-            onClick={() => onOpenHref ? onOpenHref(chatHref(activeTab.procedureId, editorViews[activeTab.procedureId])) : onOpenStudio?.(activeTab.procedureId)}
+            onClick={() => onOpenHref ? onOpenHref(chatHref(activeTab.procedureId, editorViews[activeTab.procedureId], editorConvs[activeTab.procedureId])) : onOpenStudio?.(activeTab.procedureId)}
             className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-neutral-900 hover:bg-neutral-700 rounded-lg transition-colors shrink-0 ml-2">
             <MessageSquare className="w-3.5 h-3.5" /> Ouvrir dans le chat
           </button>
@@ -2711,6 +2716,11 @@ export default function WorkspaceShell({ openProcedureId, openView, onNavigateBa
                   onOpenProcedure={openEditorTab} onOpenInChat={onOpenHref}
                   onSaved={() => void refreshProcedure(activeTab.procedureId)}
                   initialView={editorViews[activeTab.procedureId]}
+                  initialConversationId={editorConvs[activeTab.procedureId] ?? activeTab.chatVersion?.conversationId}
+                  onConversationChange={id => { const pid = activeTab.procedureId; setEditorConvs(prev => {
+                    if ((prev[pid] ?? null) === id) return prev;
+                    const next = { ...prev }; if (id) next[pid] = id; else delete next[pid]; return next;
+                  }); }}
                   onViewChange={v => setEditorViews(prev => prev[activeTab.procedureId] === v ? prev : { ...prev, [activeTab.procedureId]: v })} />
               : <div className="flex items-center justify-center h-full bg-gray-50"><Loader2 className="w-5 h-5 animate-spin text-blue-400" /></div>
           )}

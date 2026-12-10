@@ -190,6 +190,8 @@ export default function SttPanel({ workflowId, onBack, currentActorId, fromClini
         setChatSources({ sources, references, searches }), []);
     // Conversation enregistrée en cours : une procédure enregistrée y est rattachée
     const conversationIdRef = useRef<string | null>(null);
+    /** la conversation du chat, pour l'emporter dans l'éditeur de l'espace de travail */
+    const [chatConversationId, setChatConversationId] = useState<string | null>(null);
     /** Côté serveur : la version enregistrée dans le référentiel (« modifiée depuis l'enregistrement » ensuite) */
     const markSaved = (inst: ProcessInstance | null, procedureId: string) => {
         const id = conversationIdRef.current;
@@ -1624,7 +1626,17 @@ export default function SttPanel({ workflowId, onBack, currentActorId, fromClini
                         onToggleRecording={toggleRecording} onCancelRecording={cancelRecording}
                         insertText={dictation ?? (initialDraft?.trim() ? { id: -1, text: initialDraft } : undefined)}
                         autoSendText={autoSend}
-                        onNewConversation={() => { setUploadOpen(false); setCodeSourceOpen(false); }}
+                        onNewConversation={() => {
+                            setUploadOpen(false); setCodeSourceOpen(false);
+                            // procédure ouverte : la conversation suivante part de zéro, avec seulement la procédure affichée
+                            if (!workflowId) return;
+                            serverModeRef.current = false; serverContentRef.current = {}; serverArchivedRef.current = {};
+                            const cur = instancesRef.current;
+                            const shown = cur[activeTab]?.workflow_db_id ? [cur[activeTab]] : cur.filter(i => i.workflow_db_id === workflowId);
+                            if (shown.length === 0) return;
+                            setInstances(shown.map(i => ({ ...i, archived: false, version: undefined, saved_version: null })));
+                            setActiveTab(0);
+                        }}
                         onProcessingLevelChange={setProcessingLevel}
                         processingLevel={processingLevel}
                         currentWorkflow={chatWorkflow}
@@ -1656,6 +1668,7 @@ export default function SttPanel({ workflowId, onBack, currentActorId, fromClini
                             // conversation créée par le premier message : les procédures affichées sont les siennes
                             if (id && !conversationIdRef.current) setProceduresOwner(id);
                             conversationIdRef.current = id;
+                            setChatConversationId(id);
                         }}
                         onRestoreProcedures={restoreProcedures}
                         onServerProcedures={applyServerProcedures}
@@ -1818,8 +1831,8 @@ export default function SttPanel({ workflowId, onBack, currentActorId, fromClini
                                     const unsaved = !showingOther && activeInst?.saved_version != null && activeInst.version !== activeInst.saved_version;
                                     const panelV: PanelView = view === 'bpmn' && viewMode === 'outillage' ? 'it' : view;
                                     return (
-                                        <a href={editorHref(shownId, viewOfPanel(panelV, comparing))}
-                                            title={`Ouvrir dans l’éditeur de l’espace de travail, même version et même vue${unsaved ? ' (telle qu’au référentiel : les modifications non enregistrées restent dans le chat)' : ''}`}
+                                        <a href={editorHref(shownId, viewOfPanel(panelV, comparing), chatConversationId)}
+                                            title={`Ouvrir dans l’éditeur de l’espace de travail, même version, même vue et même conversation${unsaved ? ' (telle qu’au référentiel : les modifications non enregistrées restent dans le chat)' : ''}`}
                                             className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-neutral-300 px-2.5 py-1.5 text-xs font-medium text-neutral-900 hover:bg-neutral-50">
                                             <PenLine className="w-3.5 h-3.5" />Éditeur
                                         </a>

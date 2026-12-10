@@ -94,8 +94,8 @@ export default function ChatHome() {
     // Le chat a créé ou terminé une conversation
     useEffect(() => {
         const onConv = (e: Event) => {
-            const id = (e as CustomEvent<{ id: string | null }>).detail?.id ?? null;
-            if (id) setActiveId(id);
+            // null : « Nouvelle conversation », l'en-tête ne montre plus l'ancienne
+            setActiveId((e as CustomEvent<{ id: string | null }>).detail?.id ?? null);
         };
         window.addEventListener('processmate:conversation', onConv);
         return () => window.removeEventListener('processmate:conversation', onConv);
