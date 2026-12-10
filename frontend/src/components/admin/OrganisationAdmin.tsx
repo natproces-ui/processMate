@@ -40,7 +40,7 @@ export default function OrganisationAdmin() {
             <div className="mx-auto max-w-5xl px-4 py-6">
                 <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">{access?.organisation?.nom}</p>
                 <div className="flex flex-wrap items-end justify-between gap-3">
-                    <h1 className="text-xl font-semibold text-slate-900">Administration de l&apos;organisation</h1>
+                    <h1 className="text-xl font-semibold text-slate-900">Équipe</h1>
                     <button type="button" onClick={() => setCreating(true)}
                         className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-2 text-sm font-medium text-white hover:bg-slate-700">
                         <UserPlus className="w-4 h-4" /> Nouveau compte
@@ -102,7 +102,7 @@ export default function OrganisationAdmin() {
                     <details className="mt-4 text-sm text-slate-600">
                         <summary className="cursor-pointer text-slate-700">Ce que permet chaque rôle</summary>
                         <ul className="mt-2 space-y-1 pl-1">
-                            {ORG_ROLES.slice().reverse().map(r => <li key={r.id}><span className="font-medium">{r.label}</span> — {r.hint}</li>)}
+                            {ORG_ROLES.slice().reverse().map(r => <li key={r.id}><span className="font-medium">{r.label}</span> : {r.hint}</li>)}
                         </ul>
                     </details>
                 </div>

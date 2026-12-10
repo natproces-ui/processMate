@@ -460,7 +460,7 @@ export default function ApplicatifsPanel() {
                             </span>
                         </div>
                     ) : (
-                        <p className="text-sm text-gray-400 mt-0.5">Aucun applicatif détecté dans les workflows</p>
+                        <p className="text-sm text-gray-400 mt-0.5">Aucun applicatif détecté dans les procédures</p>
                     )}
                 </div>
 
@@ -493,7 +493,7 @@ export default function ApplicatifsPanel() {
                     <div className="text-center">
                         <Wrench className="w-12 h-12 mx-auto mb-3 opacity-20" />
                         <p className="font-medium">Aucun applicatif détecté</p>
-                        <p className="text-sm mt-1">Les applicatifs sont extraits automatiquement depuis les workflows formalisés.</p>
+                        <p className="text-sm mt-1">Les applicatifs sont extraits automatiquement des procédures formalisées.</p>
                     </div>
                 </div>
             ) : (

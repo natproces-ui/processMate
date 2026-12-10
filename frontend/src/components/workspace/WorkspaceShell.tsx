@@ -2513,7 +2513,8 @@ export default function WorkspaceShell({ openProcedureId, openView, openConversa
     if (tab.type === 'activity')  return 'Activité';
     if (tab.type === 'task')      return trunc(tab.task.title);
     if (tab.type === 'campaign')  return trunc(tab.campaign.title);
-    if (tab.type === 'editor')    return trunc(tab.procedureName ?? tab.procedureId);
+    // l'AS IS et son TO BE portent le même nom : la version distingue les deux onglets
+    if (tab.type === 'editor')    return trunc(tab.procedureName ?? tab.procedureId) + (tab.procedure?.asis_id ? ' (TO BE)' : '');
     return 'Onglet';
   };
 
@@ -2548,8 +2549,8 @@ export default function WorkspaceShell({ openProcedureId, openView, openConversa
       <>
         {onNavigateBack && (
           <button type="button" onClick={onNavigateBack}
-            className="flex items-center gap-1 text-xs text-blue-600 hover:text-blue-700 font-medium shrink-0 mr-1">
-            <ArrowLeft className="w-3.5 h-3.5" /> Procédures
+            className="flex items-center gap-1 text-xs text-petrole hover:underline font-medium shrink-0 mr-1">
+            <ArrowLeft className="w-3.5 h-3.5" /> Référentiel
           </button>
         )}
         <PenLine className="w-4 h-4 text-blue-500 shrink-0" />
@@ -2647,8 +2648,8 @@ export default function WorkspaceShell({ openProcedureId, openView, openConversa
       {/* BODY: 3 columns */}
       <div className="flex-1 flex overflow-hidden">
 
-        {/* LEFT PANEL */}
-        <div className="w-52 shrink-0 border-r border-gray-100 bg-gray-50/50 overflow-y-auto">
+        {/* LEFT PANEL : sur téléphone, une procédure ou une tâche ouverte prend toute la largeur (la liste reste dans Backlog) */}
+        <div className={`w-52 shrink-0 border-r border-gray-100 bg-gray-50/50 overflow-y-auto ${activeTab?.type === 'editor' || activeTab?.type === 'task' ? 'hidden md:block' : ''}`}>
           {dataLoading ? (
             <div className="flex items-center justify-center py-8">
               <Loader2 className="w-4 h-4 animate-spin text-gray-400" />

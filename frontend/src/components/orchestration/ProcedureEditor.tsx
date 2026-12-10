@@ -220,7 +220,7 @@ export default function ProcedureEditor({ procedure, hideHeader, onOpenProcedure
 
     const handleSyncClick = useCallback(() => {
         const parsed = runParser();
-        if (!parsed) { showError('Diagramme non chargé — impossible de synchroniser.'); return; }
+        if (!parsed) { showError('Diagramme non chargé : impossible de synchroniser.'); return; }
         if (parsed.rows.length === 0) { showError(parsed.warnings[0] || 'Rien à synchroniser depuis le diagramme.'); return; }
         setSyncPreview(parsed);
     }, [runParser]);
@@ -737,7 +737,7 @@ export default function ProcedureEditor({ procedure, hideHeader, onOpenProcedure
             <div className="flex-shrink-0 bg-white border-b border-slate-200 px-6">
                 {/* les vues, puis la version et la comparaison ; les onglets passent à la ligne plutôt que de se cacher */}
                 <div className="flex min-w-0 flex-wrap items-center gap-x-3">
-                    <div role="tablist" aria-label="Vue de la procédure" className="flex min-w-0 flex-1 flex-wrap items-center">
+                    <div role="tablist" aria-label="Vue de la procédure" className="flex min-w-0 w-full flex-wrap items-center gap-x-1 md:w-auto md:flex-1">
                         {VIEWS.map(v => (
                             <button key={v.id} type="button" role="tab" aria-selected={activeSection === v.id} title={v.title}
                                 onClick={() => setActiveSection(v.id)} className={`py-3 text-sm ${tabClass(activeSection === v.id)}`}>
@@ -1461,7 +1461,7 @@ export default function ProcedureEditor({ procedure, hideHeader, onOpenProcedure
                             <p className="text-sm text-slate-700">
                                 {syncPreview.rows.length} étape(s) détectée(s) dans le diagramme
                                 {syncPreview.newRowIds.size > 0 && (
-                                    <> — dont <strong>{syncPreview.newRowIds.size} nouvelle(s)</strong> (créée(s) directement sur le canevas)</>
+                                    <>, dont <strong>{syncPreview.newRowIds.size} nouvelle(s)</strong> (créée(s) directement sur le canevas)</>
                                 )}.
                             </p>
                             {syncPreview.warnings.length > 0 && (

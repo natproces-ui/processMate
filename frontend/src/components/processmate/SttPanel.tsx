@@ -1255,6 +1255,18 @@ export default function SttPanel({ workflowId, onBack, currentActorId, fromClini
     const showingOther = virtualTobe || !!previewProc;
     // l'analyse porte sur une procédure du référentiel (ses défaillances y sont rattachées)
     const analysisId = instances.length > 0 && side === 'asis' && !showingOther ? activeInst?.workflow_db_id : undefined;
+    // sans analyse (TO BE ouvert par un lien « Irritants et pistes ») : la vue d'ensemble, comme l'éditeur
+    useEffect(() => {
+        if (view === 'analyse' && instances.length > 0 && side === 'tobe') setView('ensemble');
+    }, [view, side, instances.length]);
+    // la vue affichée reste dans l'adresse (?vue=, mêmes noms que l'éditeur) : une adresse copiée rouvre le même écran
+    useEffect(() => {
+        const url = new URL(window.location.href);
+        if (!url.searchParams.get('procedure')) return;
+        const v = viewOfPanel(view === 'bpmn' && viewMode === 'outillage' ? 'it' : view, comparing);
+        if (v === 'ensemble') url.searchParams.delete('vue'); else url.searchParams.set('vue', v);
+        if (url.toString() !== window.location.href) window.history.replaceState(window.history.state, '', url.toString());
+    }, [view, viewMode, comparing]);
     // circuit de validation de la version affichée : responsables sous le nom, actions dans le bouton Enregistrer
     const circuit = useCircuit(canSave && !showingOther ? activeInst?.workflow_db_id : null,
         async () => { if (activeInst) await handleSave(activeInst.title, '', undefined); });

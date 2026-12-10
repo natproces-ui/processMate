@@ -76,7 +76,7 @@ export default function NewMemberForm({ teams, onClose, onCreated }: Props) {
                         {ORG_ROLES.map(r => (
                             <label key={r.id} className="flex items-start gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm has-[:checked]:border-blue-400 has-[:checked]:bg-blue-50/50">
                                 <input type="radio" name="role" value={r.id} checked={role === r.id} onChange={() => setRole(r.id)} className="mt-1" />
-                                <span><span className="font-medium text-slate-800">{r.label}</span> <span className="text-xs text-slate-500">— {r.hint}</span></span>
+                                <span><span className="font-medium text-slate-800">{r.label}</span> <span className="block text-xs text-slate-500">{r.hint}</span></span>
                             </label>
                         ))}
                     </div>

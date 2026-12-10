@@ -1358,7 +1358,7 @@ export default function ChatInterface({
                                                 <span>
                                                     {a.by.length ? 'Remplacée' : 'Retirée'}{a.titles.length > 1 ? 's' : ''} : {a.titles.map(t => `« ${t} »`).join(', ')}
                                                     {a.by.length > 0 && <> par {a.by.map(t => `« ${t} »`).join(', ')}</>}
-                                                    {a.restored && (a.titles.length > 1 ? ' — rétablies' : ' — rétablie')}
+                                                    {a.restored && (a.titles.length > 1 ? ', rétablies' : ', rétablie')}
                                                 </span>
                                                 {!a.restored && onArchiveProcedures && (
                                                     <button type="button" onClick={() => {
@@ -1564,7 +1564,7 @@ export default function ChatInterface({
                                 }}
                                 placeholder={
                                     currentWorkflow.length > 0
-                                        ? 'Posez une question ou modifiez le workflow…'
+                                        ? 'Posez une question ou modifiez la procédure…'
                                         : 'Décrivez votre processus ou joignez un fichier…'
                                 }
                                 disabled={loading || !initialized}

@@ -173,7 +173,7 @@ export default function Table({
 
         onDataChange(renumbered);
         onEnrichmentsChange(newEnrichments);
-        onShowSuccess('Ordre mis à jour — ids renumérotés');
+        onShowSuccess('Ordre mis à jour, étapes renumérotées');
         handleDragEnd();
     };
 

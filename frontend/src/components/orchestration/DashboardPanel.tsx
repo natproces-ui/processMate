@@ -202,7 +202,7 @@ export default function DashboardPanel() {
                     <div>
                         <h2 className="text-xl font-bold text-gray-900">Tableau de bord</h2>
                         <p className="text-sm text-gray-400 mt-0.5">
-                            {isAdmin ? 'Vue globale — toutes les procédures et campagnes' : `Mon périmètre — ${procStats.total} procédure${procStats.total !== 1 ? 's' : ''}`}
+                            {isAdmin ? 'Vue globale : toutes les procédures et campagnes' : `Mon périmètre : ${procStats.total} procédure${procStats.total !== 1 ? 's' : ''}`}
                         </p>
                     </div>
                     <div className="flex items-center gap-2">
@@ -392,7 +392,7 @@ export default function DashboardPanel() {
                                     <div className="flex-1 min-w-0">
                                         <p className="text-xs text-gray-700">
                                             <span className="font-semibold">{ev.actor_name || 'Système'}</span>
-                                            {' — '}
+                                            {' '}
                                             {ev.event_type === 'task_created' ? 'a créé une tâche' :
                                              ev.event_type === 'status_changed' ? 'a changé le statut' :
                                              ev.event_type === 'validation_task_created' ? 'a demandé une validation' :
