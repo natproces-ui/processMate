@@ -66,7 +66,7 @@ def _build_html(
           <a href="{workspace_url}"
              style="display:inline-block;background:#2563eb;color:white;font-weight:bold;
                     font-size:14px;padding:12px 28px;border-radius:8px;text-decoration:none;">
-            Ouvrir dans le Workspace &rarr;
+            Ouvrir dans l’espace de travail
           </a>
         </div>
         <p style="color:#9ca3af;font-size:12px;text-align:center;">
@@ -77,7 +77,7 @@ def _build_html(
     else:
         cta = (
             '<p style="color:#6b7280;font-size:14px;">'
-            "Connectez-vous a ProcessMate pour consulter et traiter cette tache.</p>"
+            "Connectez-vous à ProcessMate pour consulter et traiter cette tâche.</p>"
         )
 
     display = to_name or to_email
@@ -92,7 +92,7 @@ def _build_html(
       Bonjour <strong>{display}</strong>,
     </p>
     <p style="color:#374151;">
-      Une nouvelle tache vous a ete assignee par <strong>{assigned_by_name}</strong>.
+      Une nouvelle tâche vous a été assignée par <strong>{assigned_by_name}</strong>.
     </p>
     <div style="background:#f0f7ff;border:1px solid #bfdbfe;border-radius:8px;
                 padding:16px;margin:20px 0;">
@@ -107,7 +107,7 @@ def _build_html(
     {cta}
     <p style="color:#9ca3af;font-size:12px;margin-top:24px;
               border-top:1px solid #f3f4f6;padding-top:12px;">
-      Cet email a ete envoye automatiquement par ProcessMate. Ne pas repondre a ce message.
+      Cet e-mail a été envoyé automatiquement par ProcessMate. Merci de ne pas y répondre.
     </p>
   </div>
 </div>
@@ -141,14 +141,14 @@ def _build_digest_html(
           <a href="{workspace_url}"
              style="display:inline-block;background:#2563eb;color:white;font-weight:bold;
                     font-size:14px;padding:12px 28px;border-radius:8px;text-decoration:none;">
-            Ouvrir mes tâches &rarr;
+            Ouvrir mes tâches
           </a>
         </div>
         """
     else:
         cta = (
             '<p style="color:#6b7280;font-size:14px;">'
-            "Connectez-vous a ProcessMate pour consulter et traiter ces taches.</p>"
+            "Connectez-vous à ProcessMate pour consulter et traiter ces tâches.</p>"
         )
 
     return f"""
@@ -162,8 +162,8 @@ def _build_digest_html(
       Bonjour <strong>{display}</strong>,
     </p>
     <p style="color:#374151;">
-      <strong>{assigned_by_name}</strong> vous a assigne {len(tasks)} nouvelle{'s' if len(tasks) > 1 else ''}
-      modification{'s' if len(tasks) > 1 else ''} a apporter a des procedures.
+      <strong>{assigned_by_name}</strong> vous a assigné {len(tasks)} nouvelle{'s' if len(tasks) > 1 else ''}
+      modification{'s' if len(tasks) > 1 else ''} à apporter à des procédures.
     </p>
     <div style="background:#f0f7ff;border:1px solid #bfdbfe;border-radius:8px;
                 padding:8px 16px;margin:20px 0;">
@@ -172,7 +172,7 @@ def _build_digest_html(
     {cta}
     <p style="color:#9ca3af;font-size:12px;margin-top:24px;
               border-top:1px solid #f3f4f6;padding-top:12px;">
-      Cet email a ete envoye automatiquement par ProcessMate. Ne pas repondre a ce message.
+      Cet e-mail a été envoyé automatiquement par ProcessMate. Merci de ne pas y répondre.
     </p>
   </div>
 </div>
@@ -201,7 +201,7 @@ def send_tasks_digest_email(
             workspace_url=workspace_url,
         )
         subject = (
-            f"[ProcessMate] {len(tasks)} nouvelles modifications assignees"
+            f"[ProcessMate] {len(tasks)} nouvelles modifications assignées"
             if len(tasks) > 1 else f"[ProcessMate] Nouvelle modification : {tasks[0]['title']}"
         )
 
@@ -250,7 +250,7 @@ def send_task_email(
             workspace_url=workspace_url,
             task_description=task_description,
         )
-        subject = f"[ProcessMate] Nouvelle tache : {task_title}"
+        subject = f"[ProcessMate] Nouvelle tâche : {task_title}"
 
         email_user = os.environ.get("EMAIL_USER")
         email_pass = os.environ.get("EMAIL_PASS")

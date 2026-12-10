@@ -71,7 +71,7 @@ type ActiveModule = MainModule;
 
 /** Titre affiché dans l'en-tête commun, selon l'écran */
 const TAB_TITLES: Record<string, string> = {
-    procedures: 'Référentiel', workspace: 'Mon espace de travail', taches: 'À faire', campagnes: 'Campagnes',
+    procedures: 'Référentiel', workspace: 'Espace de travail', taches: 'À faire', campagnes: 'Campagnes',
     analyser: 'Analyse', specifications: 'Spécifications', mockups: 'Maquettes', 'tableau-de-bord': 'Tableau de bord',
     guide: 'Guide', settings: 'Paramètres',
 };

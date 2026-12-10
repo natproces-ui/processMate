@@ -111,7 +111,7 @@ export function applyModificationToState(
 
             if (opType === 'add') {
                 if (!mod.new_row) {
-                    return { state, unsupported: 'Détails de la nouvelle étape manquants pour l’application automatique — à ajouter directement dans le Studio.' };
+                    return { state, unsupported: 'Détails de la nouvelle étape manquants pour l’application automatique : à ajouter dans l’éditeur.' };
                 }
                 const op: Operation = { type: 'add', row: mod.new_row, after_id: mod.after_id };
                 return { state: { ...state, workflow: applyOperations(state.workflow, [op]) } };
@@ -119,7 +119,7 @@ export function applyModificationToState(
 
             if (opType === 'relink') {
                 if (!mod.target_step_id || !mod.outputs || mod.outputs.length === 0) {
-                    return { state, unsupported: 'Nouveaux liens manquants pour l’application automatique — à relier directement dans le Studio.' };
+                    return { state, unsupported: 'Nouveaux liens manquants pour l’application automatique : à relier dans l’éditeur.' };
                 }
                 const op: Operation = { type: 'relink', id: mod.target_step_id, outputs: mod.outputs };
                 return { state: { ...state, workflow: applyOperations(state.workflow, [op]) } };

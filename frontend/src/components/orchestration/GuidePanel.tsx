@@ -232,12 +232,20 @@ export default function GuidePanel() {
             <div className="rounded-xl border border-gray-200 bg-white p-5 max-w-2xl shadow-sm">
               <p className="text-[11px] font-bold uppercase tracking-wider text-gray-400 mb-3">Vocabulaire essentiel</p>
               <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2.5 text-sm">
-                <dt className="font-semibold text-gray-900 whitespace-nowrap">Procédure</dt>
-                <dd className="text-gray-600">Un processus formalisé et enregistré : diagramme, tableau d&apos;étapes, règles de gestion, métadonnées.</dd>
-                <dt className="font-semibold text-gray-900 whitespace-nowrap">Tâche</dt>
-                <dd className="text-gray-600">Une action assignée à quelqu&apos;un sur une procédure : relire, valider, corriger, informer.</dd>
+                <dt className="font-semibold text-gray-900 whitespace-nowrap">Conversation</dt>
+                <dd className="text-gray-600">Un échange avec l&apos;assistant, qui peut rédiger ou modifier une ou plusieurs procédures.</dd>
+                <dt className="font-semibold text-gray-900 whitespace-nowrap">Projet</dt>
+                <dd className="text-gray-600">Des conversations, des instructions et des sources regroupées pour un même travail. Chaque campagne a son projet.</dd>
                 <dt className="font-semibold text-gray-900 whitespace-nowrap">Campagne</dt>
-                <dd className="text-gray-600">Un regroupement de procédures dans un même projet, avec son propre cycle de vie.</dd>
+                <dd className="text-gray-600">Ce qu&apos;il faut livrer : des procédures, leurs responsables et une échéance.</dd>
+                <dt className="font-semibold text-gray-900 whitespace-nowrap">Référentiel</dt>
+                <dd className="text-gray-600">Toutes les procédures de l&apos;organisation, rangées par thème.</dd>
+                <dt className="font-semibold text-gray-900 whitespace-nowrap">Procédure</dt>
+                <dd className="text-gray-600">Un processus formalisé et enregistré : diagramme, tableau d&apos;étapes, règles de gestion, métadonnées. Elle peut avoir une version AS IS et une version TO BE.</dd>
+                <dt className="font-semibold text-gray-900 whitespace-nowrap">Espace de travail</dt>
+                <dd className="text-gray-600">Là où l&apos;on traite ses tâches et où l&apos;on modifie une procédure dans le détail, dans l&apos;éditeur.</dd>
+                <dt className="font-semibold text-gray-900 whitespace-nowrap">Tâche</dt>
+                <dd className="text-gray-600">Une action assignée à quelqu&apos;un sur une procédure : relire, valider, corriger, informer. Elles sont dans « À faire ».</dd>
                 <dt className="font-semibold text-gray-900 whitespace-nowrap">Artefact</dt>
                 <dd className="text-gray-600">Le résultat d&apos;une Analyse IA : impacts et modifications proposées sur une procédure existante.</dd>
               </dl>
@@ -455,7 +463,7 @@ export default function GuidePanel() {
               <Cheat q="Auditer une procédure en un clic" path={['Espace de travail', 'tâche', 'Révision IA']} />
               <Cheat q="Faire évoluer un vieux programme legacy" path={['BPMN Studio', 'Code legacy', 'déposer le fichier', 'générer']} />
               <Cheat q="Générer une spécification fonctionnelle" path={['Spécifications', 'choisir un périmètre', 'générer le document']} />
-              <Cheat q="Grouper des procédures dans un projet" path={['Campagnes', 'créer', 'ajouter des procédures']} />
+              <Cheat q="Grouper des procédures dans une campagne" path={['Campagnes', 'créer', 'ajouter des procédures']} />
               <Cheat q="Assigner un rôle RACI par étape" path={['Référentiel', 'ouvrir une procédure', 'RACI']} />
               <Cheat q="Détecter les irritants d'une procédure" path={['Analyse', 'Irritants', 'Détecter avec l’IA']} />
               <Cheat q="Évaluer la complexité d'une procédure" path={['Analyse', 'Complexité']} />

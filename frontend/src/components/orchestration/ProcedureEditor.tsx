@@ -50,7 +50,7 @@ const BpmnEditor = dynamic(() => import('@/components/new-way/BpmnEditor'), {
         <div className="w-full h-full flex items-center justify-center bg-white">
             <div className="flex flex-col items-center gap-2">
                 <Loader2 className="w-6 h-6 animate-spin text-blue-400" />
-                <p className="text-xs text-slate-400">Chargement BPMN Studio…</p>
+                <p className="text-xs text-slate-400">Chargement de l’éditeur…</p>
             </div>
         </div>
     ),

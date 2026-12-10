@@ -258,7 +258,7 @@ function CampaignDrilldown({
                 </button>
               )}
               {campaign.status === 'draft' && (
-                <button type="button" onClick={() => doAction(() => campaignsApi.launch(campaign.id), 'Lancer ce projet ?')} disabled={actioning}
+                <button type="button" onClick={() => doAction(() => campaignsApi.launch(campaign.id), 'Lancer cette campagne ?')} disabled={actioning}
                   className="px-2.5 py-1 text-[11px] font-semibold bg-neutral-900 text-white rounded-lg hover:bg-neutral-700 disabled:opacity-50">Lancer</button>
               )}
               {campaign.status === 'active' && (
@@ -1791,7 +1791,7 @@ function WsCreateCampaignModal({ onClose, onCreated }: { onClose: () => void; on
     <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4">
       <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md">
         <div className="flex items-center justify-between p-4 border-b border-gray-100">
-          <h3 className="text-sm font-bold text-gray-900">Nouveau projet de formalisation</h3>
+          <h3 className="text-sm font-bold text-gray-900">Nouvelle campagne</h3>
           <button type="button" onClick={onClose} className="p-1 rounded hover:bg-gray-100 text-gray-400"><X className="w-4 h-4" /></button>
         </div>
         <form onSubmit={handleSubmit} className="p-4 space-y-3">
@@ -1862,7 +1862,7 @@ function EditCampaignModal({ campaign, onClose, onSaved }: { campaign: Campaign;
     <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4">
       <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md">
         <div className="flex items-center justify-between p-4 border-b border-gray-100">
-          <h3 className="text-sm font-bold text-gray-900">Modifier le projet</h3>
+          <h3 className="text-sm font-bold text-gray-900">Modifier la campagne</h3>
           <button type="button" onClick={onClose} className="p-1 rounded hover:bg-gray-100 text-gray-400"><X className="w-4 h-4" /></button>
         </div>
         <form onSubmit={handleSubmit} className="p-4 space-y-3">
@@ -2009,7 +2009,7 @@ function CampaignDetailPanel({
           </div>
           <div className="flex gap-1.5">
             {campaign.status === 'draft' && (
-              <button type="button" onClick={() => doAction(() => campaignsApi.launch(campaign.id), 'Lancer ce projet ?')}
+              <button type="button" onClick={() => doAction(() => campaignsApi.launch(campaign.id), 'Lancer cette campagne ?')}
                 disabled={actioning}
                 className="flex-1 px-2 py-1.5 bg-neutral-900 text-white text-[11px] font-semibold rounded-lg hover:bg-neutral-700 disabled:opacity-50">
                 Lancer

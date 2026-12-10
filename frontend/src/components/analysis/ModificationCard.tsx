@@ -131,7 +131,7 @@ export default function ModificationCard({
 
       {!supported && (
         <p className="mt-1.5 text-xs text-slate-500">
-          Non supporté par l'application automatique — peut quand même être assignée en tâche, à faire manuellement dans le Studio.
+          Non appliquée automatiquement. Elle peut quand même devenir une tâche, à faire à la main dans l’éditeur.
         </p>
       )}
 

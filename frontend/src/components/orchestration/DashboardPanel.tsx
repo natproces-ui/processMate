@@ -292,7 +292,7 @@ export default function DashboardPanel() {
                             <table className="w-full text-sm">
                                 <thead className="bg-gray-50 border-b border-gray-100">
                                     <tr>
-                                        <th className="text-left px-4 py-2.5 text-xs font-semibold text-gray-500">Projet</th>
+                                        <th className="text-left px-4 py-2.5 text-xs font-semibold text-gray-500">Campagne</th>
                                         <th className="text-left px-3 py-2.5 text-xs font-semibold text-gray-500">Statut</th>
                                         <th className="text-center px-3 py-2.5 text-xs font-semibold text-gray-500">Procédures</th>
                                         <th className="px-3 py-2.5 text-xs font-semibold text-gray-500 w-40">Avancement</th>

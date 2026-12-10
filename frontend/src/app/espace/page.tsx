@@ -82,7 +82,7 @@ function Espace() {
             <div className="grid gap-5 md:grid-cols-2">
                 <section aria-labelledby="h-taches" className={card}>
                     <div className="flex items-baseline justify-between gap-2">
-                        <h2 id="h-taches" className="text-base font-semibold text-neutral-900">Mes tâches</h2>
+                        <h2 id="h-taches" className="text-base font-semibold text-neutral-900">À faire</h2>
                         {home && <span className="text-sm text-neutral-600">{home.taches.ouvertes} en cours{home.taches.en_retard ? `, dont ${home.taches.en_retard} en retard` : ''}</span>}
                     </div>
                     {!home ? <Spinner /> : home.taches.prochaines.length === 0 ? (
@@ -131,7 +131,7 @@ function Espace() {
                             ))}
                         </ul>
                     )}
-                    <Link href="/orchestration?tab=workspace" className="mt-2 inline-block text-sm font-medium text-neutral-900 underline">Mon espace de travail</Link>
+                    <Link href="/orchestration?tab=workspace" className="mt-2 inline-block text-sm font-medium text-neutral-900 underline">Espace de travail</Link>
                 </section>
 
                 {p && (

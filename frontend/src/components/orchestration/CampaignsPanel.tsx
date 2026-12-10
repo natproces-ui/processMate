@@ -528,7 +528,7 @@ function CampaignDetail({
       const project = await projectsApi.forCampaign(campaign.id);
       window.location.href = `/projet/?id=${project.id}`;
     } catch (e) {
-      alert(e instanceof Error ? e.message : 'Espace de travail indisponible');
+      alert(e instanceof Error ? e.message : 'Projet de la campagne indisponible');
       setOpeningWorkspace(false);
     }
   };
@@ -569,7 +569,7 @@ function CampaignDetail({
                 title="Instructions, sources et conversations partagées pour formaliser les procédures de la campagne"
                 className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-900 text-white text-xs font-semibold rounded-lg hover:bg-slate-700 disabled:opacity-50">
                 {openingWorkspace ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FolderOpen className="w-3.5 h-3.5" />}
-                Espace de travail
+                Projet de la campagne
               </button>
             )}
             <button type="button" onClick={handleDownloadReport} disabled={downloading}
