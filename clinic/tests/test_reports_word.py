@@ -20,10 +20,16 @@ class RapportsWordTest(unittest.TestCase):
                     "stats": {"total": 1, "done": 0, "in_progress": 1, "pending": 0, "progress_pct": 0}}
         narrative = {"diagnostic": "attention", "resume_executif": "Résumé.", "points_blocage": [],
                      "recommandations": [{"priorite": "haute", "action": "Agir", "description": "Détail", "responsable": "Chef"}],
+                     "decisions_attendues": [{"decision": "Nommer un responsable pour P-01 ?", "pourquoi": "Sans lui, rien n'avance.", "echeance": ""}],
+                     "risques": [{"risque": "Retard", "impact": "Échéance manquée", "parade": "Renfort", "responsable": "Chef de projet"}],
                      "conclusion": "Fin."}
         text = _text(rr._build_docx(campaign, narrative))
-        for part in ("1. Résumé", "2. Avancement", "3. Points de blocage", "4. Procédures du projet", "5. Recommandations", "6. Conclusion"):
+        for part in ("Rapport de projet", "État du projet : Attention requise", "Décisions attendues", "Principaux risques",
+                     "1. Avancement", "2. Procédures du projet", "3. Points de blocage", "4. Recommandations", "5. Conclusion"):
             self.assertIn(part, text)
+        self.assertNotIn("Sommaire", text)
+        # la synthèse tient en première page : les parties numérotées commencent après un saut de page
+        self.assertLess(text.index("Principaux risques"), text.index("1. Avancement"))
         self.assertIn("du 01/09/2026 au 31/01/2027", "\n".join(c.text for t in Document(io.BytesIO(rr._build_docx(campaign, narrative))).tables
                                                                for row in t.rows for c in row.cells))
 
@@ -31,8 +37,9 @@ class RapportsWordTest(unittest.TestCase):
         projects = [{"title": "A", "status": "blocked", "end_date": "2027-03-31",
                      "stats": {"total": 4, "done": 1, "in_progress": 1, "pending": 2, "progress_pct": 25}}]
         text = _text(rr._build_portfolio_docx(projects, {"diagnostic_global": "critique", "synthese": "S.", "points_critiques": ["X"]}))
-        self.assertIn("1. Synthèse", text)
-        self.assertIn("3. Projets", text)
+        self.assertIn("État du portefeuille : Critique", text)
+        self.assertIn("Décisions attendues", text)
+        self.assertIn("1. Projets", text)
 
     def test_rapport_corrections(self):
         session = {"document_title": "Doc", "remarks": [

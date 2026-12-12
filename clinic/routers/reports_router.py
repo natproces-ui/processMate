@@ -282,12 +282,12 @@ def _period(start, end) -> str:
     return f"à partir du {s}" if s else (f"jusqu'au {e}" if e else "Non précisée")
 
 
-def _diagnostic(d, value: str):
-    """Diagnostic en une ligne : libellé gris foncé, verdict en gras (ambre seulement si attention ou critique)."""
+def _diagnostic(d, value: str, label: str = "État du projet"):
+    """État en une ligne : libellé gris foncé, verdict en gras (ambre seulement si attention ou critique)."""
     from processor.word_pro import rgb, GRIS
-    p = d.doc.add_paragraph(); p.paragraph_format.space_after = Pt(8)
-    r = p.add_run("Diagnostic : "); r.font.size = Pt(10.5); r.font.color.rgb = rgb(GRIS)
-    r = p.add_run(_DIAG_FR.get(value, value or "Non établi")); r.font.size = Pt(10.5); r.font.bold = True
+    p = d.doc.add_paragraph(); p.paragraph_format.space_after = Pt(6)
+    r = p.add_run(f"{label} : "); r.font.size = Pt(11); r.font.color.rgb = rgb(GRIS)
+    r = p.add_run(_DIAG_FR.get(value, value or "Non établi")); r.font.size = Pt(11); r.font.bold = True
     if value in ("attention", "critique"):
         r.font.color.rgb = rgb("B45309")
 
@@ -301,34 +301,72 @@ def _recommandations(d, recs: list, with_owner: bool):
                       + ([x.get("responsable", "")] if with_owner else []) for x in recs], widths, bold_first=True)
 
 
+def _decisions(d, decisions: list):
+    """Ce que le sponsor doit trancher : la raison d'être d'un rapport de pilotage, en première page."""
+    d.h2("Décisions attendues")
+    decisions = [x for x in decisions or [] if (x.get("decision") or "").strip()]
+    if not decisions:
+        d.para("Aucune décision attendue à ce stade.")
+        return
+    d.table(["N°", "Décision", "Pourquoi", "Échéance"],
+            [[i, x.get("decision", ""), x.get("pourquoi", ""), x.get("echeance", "")] for i, x in enumerate(decisions, 1)],
+            [1, 6.4, 7, 2.6], num_cols=(0,), bold_first=False)
+
+
+def _risques(d, risques: list):
+    """Trois risques au plus : ce qui menace l'échéance, avec sa parade et qui la porte."""
+    d.h2("Principaux risques")
+    risques = [x for x in risques or [] if (x.get("risque") or "").strip()][:3]
+    if not risques:
+        d.para("Aucun risque majeur identifié.")
+        return
+    d.table(["Risque", "Conséquence", "Parade", "Porté par"],
+            [[x.get("risque", ""), x.get("impact", ""), x.get("parade", ""), x.get("responsable", "")] for x in risques],
+            [4.4, 4.4, 5.4, 2.8], bold_first=True)
+
+
 def _build_docx(campaign: dict, narrative: dict) -> bytes:
-    """Rapport d'un projet de formalisation, pour son sponsor : la décision d'abord (résumé, diagnostic), puis
-    l'avancement, les blocages, le détail des procédures, les recommandations et la conclusion."""
+    """Rapport d'un projet de formalisation, pour son sponsor. Page 1 : l'état, ce qu'il faut décider et les risques,
+    lisible seule. Ensuite le détail : avancement, procédures, blocages, recommandations, conclusion."""
     from processor.word_pro import ProDoc
 
     stats = campaign.get("stats", {})
     procs = campaign.get("procedures", [])
     title = campaign.get("title") or "Projet"
-    d = ProDoc(title, "Rapport de projet de formalisation", header_label=f"Rapport de projet, {title}", part_breaks=False)
-    d.cover("Rapport de projet", [
+    d = ProDoc(title, campaign.get("description") or "", header_label=f"Rapport de projet, {title}", part_breaks=False)
+    d.masthead("Rapport de projet", [
         ("Statut", CAMPAIGN_STATUS_FR.get(campaign.get("status", ""), campaign.get("status", "") or "Non précisé")),
         ("Période", _period(campaign.get("start_date"), campaign.get("end_date"))),
-        ("Avancement", f'{stats.get("progress_pct", 0)} %, {stats.get("done", 0)} procédures formalisées sur {stats.get("total", 0)}'),
-        ("Diagnostic", _DIAG_FR.get(narrative.get("diagnostic", ""), "Non établi")),
+        ("Avancement", f'{stats.get("done", 0)} sur {stats.get("total", 0)} procédures'),
         ("Édité le", datetime.utcnow().strftime("%d/%m/%Y")),
-    ], campaign.get("description") or "")
-    d.toc()
+    ])
 
-    d.h1("1. Résumé")
+    # ── Page 1 : synthèse ──
     _diagnostic(d, narrative.get("diagnostic", ""))
+    d.progress(stats.get("progress_pct", 0), "formalisé")
     d.para(narrative.get("resume_executif", ""))
+    _decisions(d, narrative.get("decisions_attendues"))
+    _risques(d, narrative.get("risques"))
+    d.page_break()
 
-    d.h1("2. Avancement")
+    # ── Détail ──
+    d.h1("1. Avancement")
     d.key_figures([(str(stats.get("total", 0)), "procédures"), (str(stats.get("done", 0)), "formalisées"),
                    (str(stats.get("in_progress", 0)), "en cours"), (str(stats.get("pending", 0)), "à démarrer")])
-    d.progress(stats.get("progress_pct", 0), "formalisé")
     if narrative.get("analyse_avancement"):
         d.para(narrative["analyse_avancement"])
+
+    d.h1("2. Procédures du projet")
+    if procs:
+        ordered = sorted(procs, key=lambda p: (_PROC_ORDER.get(p.get("status", "pending"), 9), p.get("procedure_ref") or ""))
+        d.table(["Réf.", "Procédure", "Statut", "Responsable", "Cycle"],
+                [[p.get("procedure_ref") or "", p.get("procedure_nom") or "",
+                  PROC_STATUS_FR.get(p.get("status", "pending"), p.get("status", "")),
+                  "" if p.get("responsible_name") in (None, "—") else p.get("responsible_name"),
+                  f'{(p.get("lifecycle") or {}).get("stages_done", 0)} / {(p.get("lifecycle") or {}).get("stages_total", 6)}']
+                 for p in ordered], [2.6, 7, 2.6, 3.2, 1.6], num_cols=(4,), size=9)
+    else:
+        d.para("Aucune procédure dans ce projet.")
 
     d.h1("3. Points de blocage")
     blocages = narrative.get("points_blocage") or []
@@ -341,32 +379,21 @@ def _build_docx(campaign: dict, narrative: dict) -> bytes:
     else:
         d.para("Aucun point de blocage majeur relevé.")
 
-    d.h1("4. Procédures du projet")
-    if procs:
-        ordered = sorted(procs, key=lambda p: (_PROC_ORDER.get(p.get("status", "pending"), 9), p.get("procedure_ref") or ""))
-        d.table(["Réf.", "Procédure", "Statut", "Responsable", "Cycle"],
-                [[p.get("procedure_ref") or "", p.get("procedure_nom") or "",
-                  PROC_STATUS_FR.get(p.get("status", "pending"), p.get("status", "")),
-                  "" if p.get("responsible_name") in (None, "—") else p.get("responsible_name"),
-                  f'{(p.get("lifecycle") or {}).get("stages_done", 0)} / {(p.get("lifecycle") or {}).get("stages_total", 6)}']
-                 for p in ordered], [2.6, 7, 2.6, 3.2, 1.6], num_cols=(4,), size=9)
-    else:
-        d.para("Aucune procédure dans ce projet.")
-
-    d.h1("5. Recommandations")
+    d.h1("4. Recommandations")
     if narrative.get("recommandations"):
         _recommandations(d, narrative["recommandations"], with_owner=True)
     else:
         d.para("Aucune recommandation particulière.")
 
     if narrative.get("conclusion"):
-        d.h1("6. Conclusion")
+        d.h1("5. Conclusion")
         d.para(narrative["conclusion"])
     return d.bytes()
 
 
 def _build_portfolio_docx(projects: list, narrative: dict) -> bytes:
-    """Rapport de portefeuille : l'état de tous les projets de formalisation en une lecture."""
+    """Rapport de portefeuille, pour la direction. Page 1 : l'état d'ensemble, les décisions à prendre et les points
+    critiques. Ensuite le tableau des projets, l'analyse, les recommandations et la conclusion."""
     from processor.word_pro import ProDoc
 
     total_projs = len(projects)
@@ -375,23 +402,24 @@ def _build_portfolio_docx(projects: list, narrative: dict) -> bytes:
     avg_pct = round(sum(p["stats"]["progress_pct"] for p in projects) / total_projs) if total_projs else 0
     d = ProDoc("Portefeuille des projets", "Projets de formalisation des procédures",
                header_label="Rapport de portefeuille, projets de formalisation", part_breaks=False)
-    d.cover("Rapport de portefeuille", [
-        ("Projets", str(total_projs)), ("Procédures", f"{total_procs}, dont {done_procs} formalisées"),
-        ("Avancement moyen", f"{avg_pct} %"), ("Diagnostic", _DIAG_FR.get(narrative.get("diagnostic_global", ""), "Non établi")),
-        ("Édité le", datetime.utcnow().strftime("%d/%m/%Y")),
+    d.masthead("Rapport de portefeuille", [
+        ("Projets", str(total_projs)), ("Procédures", f"{done_procs} formalisées sur {total_procs}"),
+        ("Avancement moyen", f"{avg_pct} %"), ("Édité le", datetime.utcnow().strftime("%d/%m/%Y")),
     ])
-    d.toc()
 
-    d.h1("1. Synthèse")
-    _diagnostic(d, narrative.get("diagnostic_global", ""))
-    d.key_figures([(str(total_projs), "projets"), (str(total_procs), "procédures"), (str(done_procs), "formalisées"), (f"{avg_pct} %", "avancement moyen")])
+    # ── Page 1 : synthèse ──
+    _diagnostic(d, narrative.get("diagnostic_global", ""), "État du portefeuille")
     d.para(narrative.get("synthese", ""))
+    _decisions(d, narrative.get("decisions_attendues"))
+    d.h2("Points critiques")
+    if narrative.get("points_critiques"):
+        d.bullets(narrative["points_critiques"][:5])
+    else:
+        d.para("Aucun point critique relevé.")
+    d.page_break()
 
-    if narrative.get("analyse"):
-        d.h1("2. Analyse de l'avancement")
-        d.para(narrative["analyse"])
-
-    d.h1("3. Projets")
+    # ── Détail ──
+    d.h1("1. Projets")
     status_order = {"blocked": 0, "on_hold": 1, "active": 2, "draft": 3, "completed": 4, "archived": 5}
     rows = []
     for p in sorted(projects, key=lambda p: (status_order.get(p.get("status", ""), 9), -p["stats"]["progress_pct"])):
@@ -400,20 +428,19 @@ def _build_portfolio_docx(projects: list, narrative: dict) -> bytes:
                      f'{s["done"]} / {s["total"]}', f'{s["progress_pct"]} %', _date_fr(p.get("end_date"))])
     d.table(["Projet", "Statut", "Formalisées", "Avancement", "Échéance"], rows, [6.6, 2.8, 2.6, 2.4, 2.6], num_cols=(2, 3), bold_first=True, size=9)
 
-    d.h1("4. Points critiques")
-    if narrative.get("points_critiques"):
-        d.bullets(narrative["points_critiques"])
-    else:
-        d.para("Aucun point critique relevé.")
+    n = 1
+    if narrative.get("analyse"):
+        n += 1; d.h1(f"{n}. Analyse de l'avancement")
+        d.para(narrative["analyse"])
 
-    d.h1("5. Recommandations")
+    n += 1; d.h1(f"{n}. Recommandations")
     if narrative.get("recommandations"):
         _recommandations(d, narrative["recommandations"], with_owner=False)
     else:
         d.para("Aucune recommandation particulière.")
 
     if narrative.get("conclusion"):
-        d.h1("6. Conclusion")
+        n += 1; d.h1(f"{n}. Conclusion")
         d.para(narrative["conclusion"])
     return d.bytes()
 
@@ -546,8 +573,15 @@ Retourne uniquement du JSON valide (sans markdown) :
   "recommandations": [
     {{"priorite": "haute"|"moyenne"|"faible", "action": "Action courte", "description": "Détail actionnable"}}
   ],
+  "decisions_attendues": [
+    {{"decision": "Arbitrage que la direction doit rendre", "pourquoi": "Ce qui reste bloqué sans cette décision", "echeance": "JJ/MM/AAAA si elle découle des échéances des projets, sinon chaîne vide"}}
+  ],
   "conclusion": "Conclusion et prochaines étapes (2-3 phrases)."
-}}"""
+}}
+
+Règles : « decisions_attendues » ne contient que ce que la direction doit trancher, déduit des données (projet bloqué
+ou en pause, retard sur l'échéance), trois au plus, liste vide sinon. « points_critiques » : trois au plus.
+N'invente ni nom de personne, ni date, ni fait absent des données."""
 
     manager = GeminiModelManager(api_key)
 
@@ -569,4 +603,4 @@ Retourne uniquement du JSON valide (sans markdown) :
         return json.loads(raw)
     except Exception:
         return {"diagnostic_global": "attention", "synthese": raw[:500], "analyse": "",
-                "points_critiques": [], "recommandations": [], "conclusion": ""}
+                "points_critiques": [], "recommandations": [], "decisions_attendues": [], "conclusion": ""}

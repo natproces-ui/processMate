@@ -207,6 +207,29 @@ class ProDoc:
             p = d.add_paragraph(); r = p.add_run(note); r.font.size = Pt(9); r.font.color.rgb = rgb(GRIS)
         self.page_break()
 
+    def masthead(self, kicker: str, facts: Sequence[tuple[str, str]] = ()):
+        """En-tête de première page pour un document court (rapport de pilotage) : pas de couverture ni de sommaire,
+        le contenu commence tout de suite. Repères (statut, période…) sur une ligne, filet pétrole dessous."""
+        d = self.doc
+        p = d.add_paragraph(); p.paragraph_format.space_after = Pt(2)
+        r = p.add_run(kicker); r.font.size = Pt(10); r.font.color.rgb = rgb(PETROLE); r.font.bold = True
+        p = d.add_paragraph(); p.paragraph_format.space_after = Pt(2); p.paragraph_format.line_spacing = 1.05
+        r = p.add_run(self.title); r.font.size = Pt(22); r.font.bold = True; r.font.color.rgb = rgb(ENCRE); _font(r, TITRE)
+        if self.subtitle:
+            p = d.add_paragraph(); p.paragraph_format.space_after = Pt(4)
+            r = p.add_run(self.subtitle); r.font.size = Pt(11); r.font.color.rgb = rgb(GRIS)
+        facts = [(k, v) for k, v in facts if v]
+        if facts:
+            t = d.add_table(rows=2, cols=len(facts)); t.alignment = WD_TABLE_ALIGNMENT.LEFT
+            _borders(t, "FFFFFF", outer=False); _cell_margins(t, 20, 0, 0, 160)
+            for i, (k, v) in enumerate(facts):
+                for row, text, size, color in ((0, k, 8.5, GRIS), (1, v, 10, ENCRE)):
+                    c = t.rows[row].cells[i]; c.width = Cm(17 / len(facts)); c.text = ""
+                    q = c.paragraphs[0]; q.paragraph_format.space_after = Pt(0)
+                    rr = q.add_run(text); rr.font.size = Pt(size); rr.font.color.rgb = rgb(color); rr.font.bold = row == 1
+        bar = d.add_paragraph(); bar.paragraph_format.space_after = Pt(10); _para_border_bottom(bar, PETROLE, 12)
+        self._started = False
+
     def toc(self, title: str = "Sommaire"):
         p = self.doc.add_paragraph(); r = p.add_run(title); r.font.size = Pt(18); r.font.color.rgb = rgb(ENCRE); _font(r, TITRE)
         p.paragraph_format.space_after = Pt(10); _para_border_bottom(p, PETROLE, 8)

@@ -100,8 +100,29 @@ Retourne uniquement du JSON valide (sans markdown) avec cette structure exacte :
       "responsable": "Coordinateur | Équipe | Direction"
     }}
   ],
+  "decisions_attendues": [
+    {{
+      "decision": "Arbitrage que le sponsor doit rendre, formulé comme une question fermée ou un choix",
+      "pourquoi": "Ce qui reste bloqué ou en retard tant que la décision n'est pas prise",
+      "echeance": "Date au format JJ/MM/AAAA si elle découle de la période du projet, sinon chaîne vide"
+    }}
+  ],
+  "risques": [
+    {{
+      "risque": "Ce qui peut compromettre l'échéance du projet",
+      "impact": "Conséquence concrète si le risque se réalise",
+      "parade": "Action qui réduit le risque",
+      "responsable": "Personne citée dans les données, sinon un rôle : Chef de projet, Direction, Équipe"
+    }}
+  ],
   "conclusion": "Paragraphe de conclusion évaluant le bilan de la campagne et les prochaines étapes recommandées."
-}}"""
+}}
+
+Règles pour « decisions_attendues » et « risques » :
+- Décisions : uniquement ce que le sponsor doit trancher, déduit des données (procédure sans responsable,
+  blocage, retard sur l'échéance, périmètre). Liste vide si rien ne relève du sponsor. Trois au plus.
+- Risques : trois au plus, distincts des points de blocage déjà constatés : ce qui pourrait arriver, pas ce qui est arrivé.
+- N'invente ni nom de personne, ni date, ni fait absent des données."""
 
 
 # ─── Parse ─────────────────────────────────────────────────────
@@ -165,5 +186,7 @@ async def generate_campaign_narrative(campaign: dict) -> dict:
         "analyse_avancement": parsed.get("analyse_avancement", ""),
         "points_blocage": parsed.get("points_blocage") or [],
         "recommandations": parsed.get("recommandations") or [],
+        "decisions_attendues": parsed.get("decisions_attendues") or [],
+        "risques": parsed.get("risques") or [],
         "conclusion": parsed.get("conclusion", ""),
     }
