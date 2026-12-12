@@ -27,6 +27,7 @@ from sfd.data_transformer import build_sfd_context, build_tool_context
 from sfd.html_renderer import render_html
 from sfd.word_renderer import render_docx  # noqa: F401 (ancien rendu à thèmes)
 from sfd.word_pro_renderer import render_docx_pro
+from sfd.prototype_renderer import render_prototype
 from urllib.parse import quote
 from sfd.themes import list_themes
 from sfd.schema import SFDDocument
@@ -417,6 +418,29 @@ async def export_specification(spec_id: str):
     except Exception as exc:
         logger.exception(f"[specs/export] Erreur rendu Word : {exc}")
         raise HTTPException(500, f"Erreur d'export : {exc}")
+
+
+@router.post("/{spec_id}/prototype")
+async def prototype_specification(spec_id: str):
+    """Prototype d'écrans cliquable (HTML autonome) tiré de la spécification : écrans, contrôles, cas d'utilisation."""
+    db = get_supabase()
+    res = db.table("specifications").select("sfd_json, title, scope_type, scope_name, procedure_ids").eq("id", spec_id).execute()
+    if not res.data:
+        raise HTTPException(404, "Spécification introuvable")
+    row = res.data[0]
+    sfd = SFDDocument(**row["sfd_json"])
+    n = len(row.get("procedure_ids") or [])
+    scope = row.get("scope_name") or ""
+    if row.get("scope_type") == "applicatif":
+        scope = f"Applicatif {scope}"
+    label = ", ".join(x for x in (scope, f"{n} procédure{'s' if n > 1 else ''}" if n else "") if x)
+    fname = f"Prototype {(row.get('title') or 'specification').replace('/', '-')[:70]}"
+    ascii_name = fname.encode("ascii", "ignore").decode().strip() or "prototype"
+    return Response(
+        content    = render_prototype(sfd, label).encode("utf-8"),
+        media_type = "text/html; charset=utf-8",
+        headers    = {"Content-Disposition": f"attachment; filename=\"{ascii_name}.html\"; filename*=UTF-8''{quote(fname)}.html"},
+    )
 
 
 @router.post("/{spec_id}/chat")

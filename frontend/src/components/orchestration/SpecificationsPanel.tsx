@@ -218,6 +218,22 @@ function SFDPreviewModal({ summary, onClose, onDeleted }: SFDPreviewModalProps) 
               {exporting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
               .docx
             </button>
+            <button
+              type="button"
+              onClick={async () => {
+                if (!spec) return;
+                setExporting(true);
+                try { await specificationsApi.exportPrototype(spec.id, spec.title); }
+                catch (e: any) { alert(e.message); }
+                finally { setExporting(false); }
+              }}
+              disabled={exporting || !spec}
+              title="Prototype d'écrans cliquable pour l'atelier (fichier HTML, s'ouvre dans un navigateur)"
+              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-[#0B6E80] text-[#0B6E80] rounded-lg hover:bg-[#0B6E80]/5 disabled:opacity-50 transition-colors"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Prototype
+            </button>
 
             {/* full-screen */}
             {spec && (

@@ -36,13 +36,32 @@ def _sanitize_mermaid(code) -> str:
 
 def _coerce_str(v) -> str:
     if isinstance(v, dict):
+        if 'condition' in v and isinstance(v.get('etapes'), list):
+            # variante rendue en objet par le modèle : « Si <condition> : 3a <action> ; 3b <action> »
+            etapes = " ; ".join(
+                f"{e.get('numero', '')} {str(e.get('description', '')).rstrip('.')}".strip() if isinstance(e, dict) else str(e)
+                for e in v['etapes'])
+            return f"Si {str(v['condition']).rstrip('.')} : {etapes}" if etapes else f"Si {v['condition']}"
         return v.get('description', v.get('text', v.get('nom', str(v))))
     return str(v) if v is not None else ""
 
 
+def _from_repr(s: str):
+    """Les spécifications déjà enregistrées gardent parfois ces objets sous leur forme texte Python « {'condition': … } »."""
+    if s.startswith("{'") and s.endswith("}"):
+        import ast
+        try:
+            v = ast.literal_eval(s)
+            if isinstance(v, dict):
+                return _coerce_str(v)
+        except (ValueError, SyntaxError):
+            pass
+    return s
+
+
 def _coerce_str_list(v):
     if isinstance(v, list):
-        return [_coerce_str(item) if not isinstance(item, str) else item for item in v]
+        return [_from_repr(item) if isinstance(item, str) else _coerce_str(item) for item in v]
     return v
 
 

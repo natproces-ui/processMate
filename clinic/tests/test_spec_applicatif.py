@@ -70,3 +70,39 @@ def test_word_a_la_charte(monkeypatch):
     assert "Client" not in cells  # rubriques vides absentes de la page de garde
     assert "Schéma non dessiné" in text
     assert "—" not in text
+
+
+def test_variante_en_objet_rendue_lisible():
+    uc = {"id": "UC001", "nom": "X", "acteur_principal": "A",
+          "flux_alternatifs": [{"condition": "Documents non conformes", "etapes": [{"numero": "2a", "description": "Saisir le motif."}]},
+                               "{'condition': 'Montant élevé', 'etapes': [{'numero': '3a', 'description': 'Visa.'}]}"]}
+    sfd = SFDDocument(meta={"nom_projet": "P"}, cas_utilisation=[uc])
+    assert sfd.cas_utilisation[0].flux_alternatifs == ["Si Documents non conformes : 2a Saisir le motif",
+                                                        "Si Montant élevé : 3a Visa"]
+
+
+def test_prototype_ecrans_et_cas():
+    import json, re
+    from sfd.prototype_renderer import build_model, render_prototype
+    sfd = SFDDocument(**{
+        "meta": {"nom_projet": "Spécification fonctionnelle de SWIFT"},
+        "acteurs": [{"id": "ACT001", "nom": "BOI"}],
+        "cas_utilisation": [{"id": "UC001", "nom": "Émettre un MT103", "acteur_principal": "ACT001", "flux_nominal": [
+            {"numero": 1, "description": "Le gestionnaire accède à l'écran de validation et d'émission du message."},
+            {"numero": 2, "description": "Le gestionnaire renseigne la banque correspondante."},
+            {"numero": 3, "description": "Le valideur contrôle et valide le message."},
+            {"numero": 4, "description": "Le système transmet le message au réseau."},
+            {"numero": 5, "description": "Le client est prévenu par courrier."}]}],
+        "regles_gestion": [{"id": "RG001", "description": "La banque correspondante doit être connue du référentiel."}],
+        "interfaces": {"interfaces_ui": [{"id": "IHM001", "nom_ecran": "Validation et émission du message", "acteur": "ACT001",
+                                          "elements": [{"nom": "Type de message", "type": "liste", "description": "ex. MT103, MT202", "obligatoire": True},
+                                                       {"nom": "Banque correspondante", "type": "texte", "obligatoire": True}]}]},
+    })
+    m = build_model(sfd)
+    assert [s["ecran"] for s in m["cas"][0]["etapes"]] == [0, 0, 0, None, None]
+    assert m["cas"][0]["etapes"][3]["systeme"] and not m["cas"][0]["etapes"][4]["systeme"]
+    assert m["ecrans"][0]["champs"][0]["options"] == ["MT103", "MT202"]
+    assert [r["id"] for r in m["ecrans"][0]["regles"]] == ["RG001"]
+    page = render_prototype(sfd, "Applicatif SWIFT")
+    data = json.loads(re.search(r'<script type="application/json" id="model">(.*?)</script>', page, re.S).group(1))
+    assert data["titre"] == "Spécification fonctionnelle de SWIFT" and "http" not in page.split("<script>")[0]

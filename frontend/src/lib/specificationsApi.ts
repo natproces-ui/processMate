@@ -153,6 +153,19 @@ export const specificationsApi = {
     URL.revokeObjectURL(url);
   },
 
+  /** Prototype d'écrans (HTML autonome) — ouvre le téléchargement */
+  async exportPrototype(id: string, title: string) {
+    const res = await fetch(`${BASE}${API}/${id}/prototype`, { method: 'POST' });
+    if (!res.ok) throw new Error(`Prototype impossible (${res.status})`);
+    const blob = await res.blob();
+    const url  = URL.createObjectURL(blob);
+    const a    = document.createElement('a');
+    a.href     = url;
+    a.download = `Prototype ${title.replace(/[\\/:*?"<>|]/g, '-').slice(0, 70)}.html`;
+    a.click();
+    URL.revokeObjectURL(url);
+  },
+
   /** Chat de raffinement */
   chat(id: string, body: ChatRequest) {
     return fetchJSON<ChatResponse>(`${API}/${id}/chat`, {
