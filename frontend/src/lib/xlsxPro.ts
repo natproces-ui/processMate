@@ -25,46 +25,45 @@ const esc = (s: string) => s
 const colName = (i: number) => { let s = ''; i++; while (i) { const m = (i - 1) % 26; s = String.fromCharCode(65 + m) + s; i = Math.floor((i - 1) / 26); } return s; };
 const sheetName = (n: string) => n.replace(/[\\/?*[\]:]/g, ' ').slice(0, 31) || 'Feuille';
 
-// styles : l'indice dans cellXfs
+// styles : l'indice dans cellXfs. Même charte que les Word (word_pro.py) : Arial, texte presque noir, gris foncé
+// pour le secondaire, filets fins, en-têtes en gras soulignés d'un filet pétrole, pas de lignes alternées ni d'aplats.
 const S = { def: 0, title: 1, sub: 2, head: 3, body: 4, bodyZ: 5, num: 6, numZ: 7, figV: 8, figL: 9, bold: 10, boldZ: 11, headNum: 12 };
 
 const STYLES = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
 <fonts count="7">
-<font><sz val="10"/><color rgb="FF1B2330"/><name val="Calibri"/><family val="2"/></font>
-<font><b/><sz val="15"/><color rgb="FF0B6E80"/><name val="Calibri"/><family val="2"/></font>
-<font><sz val="10"/><color rgb="FF6B7686"/><name val="Calibri"/><family val="2"/></font>
-<font><b/><sz val="10"/><color rgb="FFFFFFFF"/><name val="Calibri"/><family val="2"/></font>
-<font><b/><sz val="18"/><color rgb="FF0B6E80"/><name val="Calibri"/><family val="2"/></font>
-<font><sz val="9"/><color rgb="FF6B7686"/><name val="Calibri"/><family val="2"/></font>
-<font><b/><sz val="10"/><color rgb="FF1B2330"/><name val="Calibri"/><family val="2"/></font>
+<font><sz val="10"/><color rgb="FF1A1A1A"/><name val="Arial"/><family val="2"/></font>
+<font><b/><sz val="15"/><color rgb="FF1A1A1A"/><name val="Arial"/><family val="2"/></font>
+<font><sz val="10"/><color rgb="FF4D4D4D"/><name val="Arial"/><family val="2"/></font>
+<font><b/><sz val="10"/><color rgb="FF1A1A1A"/><name val="Arial"/><family val="2"/></font>
+<font><b/><sz val="18"/><color rgb="FF1A1A1A"/><name val="Arial"/><family val="2"/></font>
+<font><sz val="9"/><color rgb="FF4D4D4D"/><name val="Arial"/><family val="2"/></font>
+<font><b/><sz val="10"/><color rgb="FF1A1A1A"/><name val="Arial"/><family val="2"/></font>
 </fonts>
-<fills count="5">
+<fills count="2">
 <fill><patternFill patternType="none"/></fill>
 <fill><patternFill patternType="gray125"/></fill>
-<fill><patternFill patternType="solid"><fgColor rgb="FF0B6E80"/><bgColor indexed="64"/></patternFill></fill>
-<fill><patternFill patternType="solid"><fgColor rgb="FFF4F8F9"/><bgColor indexed="64"/></patternFill></fill>
-<fill><patternFill patternType="solid"><fgColor rgb="FFEAF4F6"/><bgColor indexed="64"/></patternFill></fill>
 </fills>
-<borders count="2">
+<borders count="3">
 <border><left/><right/><top/><bottom/><diagonal/></border>
-<border><left style="thin"><color rgb="FFD5DCE0"/></left><right style="thin"><color rgb="FFD5DCE0"/></right><top style="thin"><color rgb="FFD5DCE0"/></top><bottom style="thin"><color rgb="FFD5DCE0"/></bottom><diagonal/></border>
+<border><left/><right/><top/><bottom style="thin"><color rgb="FFCFCFCF"/></bottom><diagonal/></border>
+<border><left/><right/><top/><bottom style="medium"><color rgb="FF0B6E80"/></bottom><diagonal/></border>
 </borders>
 <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
 <cellXfs count="13">
 <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
 <xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>
 <xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1"/>
-<xf numFmtId="0" fontId="3" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>
+<xf numFmtId="0" fontId="3" fillId="0" borderId="2" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment vertical="bottom" wrapText="1"/></xf>
 <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>
-<xf numFmtId="0" fontId="0" fillId="3" borderId="1" xfId="0" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>
+<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>
 <xf numFmtId="3" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="top"/></xf>
-<xf numFmtId="3" fontId="0" fillId="3" borderId="1" xfId="0" applyNumberFormat="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="top"/></xf>
-<xf numFmtId="0" fontId="4" fillId="4" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
-<xf numFmtId="0" fontId="5" fillId="4" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment horizontal="center" vertical="top"/></xf>
+<xf numFmtId="3" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="top"/></xf>
+<xf numFmtId="0" fontId="4" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="left" vertical="bottom"/></xf>
+<xf numFmtId="0" fontId="5" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="left" vertical="top"/></xf>
 <xf numFmtId="0" fontId="6" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>
-<xf numFmtId="0" fontId="6" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>
-<xf numFmtId="0" fontId="3" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center" wrapText="1"/></xf>
+<xf numFmtId="0" fontId="6" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>
+<xf numFmtId="0" fontId="3" fillId="0" borderId="2" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="bottom" wrapText="1"/></xf>
 </cellXfs>
 <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
 </styleSheet>`;
@@ -143,3 +142,9 @@ export async function xlsxPro(sheets: XSheet[], meta: { title?: string } = {}): 
     built.forEach((b, i) => zip.file(`xl/worksheets/sheet${i + 1}.xml`, b.xml));
     return zip.generateAsync({ type: 'blob', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', compression: 'DEFLATE' });
 }
+
+/** Libellés français des types d'étape, pour les colonnes « Type » des exports. */
+export const BPMN_TYPE_FR: Record<string, string> = {
+    StartEvent: 'Début', EndEvent: 'Fin', Task: 'Tâche',
+    ExclusiveGateway: 'Décision', ParallelGateway: 'Parallèle', InclusiveGateway: 'Décision multiple',
+};

@@ -7,7 +7,7 @@
  * Tout se fait à partir de la procédure elle-même (pas de l'onglet affiché) : marche depuis n'importe quel onglet,
  * toujours sur le logigramme métier (jamais la Vue IT), et pour plusieurs procédures à la fois (« Tout télécharger »).
  */
-import { xlsxPro } from '@/lib/xlsxPro';
+import { BPMN_TYPE_FR, xlsxPro } from '@/lib/xlsxPro';
 import { API_CONFIG } from '@/lib/api-config';
 import { generateBPMNSimple } from '@/logic/bpmnGeneratorSimple';
 import type { Table1Row } from '@/logic/types';
@@ -186,7 +186,7 @@ export async function tableXlsx(p: ExportableProcedure): Promise<Blob> {
     ].filter(([, v]) => v);
     const steps = p.workflow.map(r => {
         const e = enr[r.id] || ({} as TaskEnrichment);
-        return [/^\d+$/.test(r.id) ? Number(r.id) : r.id, r.étape, r.typeBpmn, r.département || '', r.acteur || '', r.typeActeur || '', r.outil || '', r.condition || '',
+        return [/^\d+$/.test(r.id) ? Number(r.id) : r.id, r.étape, BPMN_TYPE_FR[r.typeBpmn] || r.typeBpmn, r.département || '', r.acteur || '', r.typeActeur || '', r.outil || '', r.condition || '',
             (r.outputs || []).map(o => (o.label ? `${o.targetId} (${o.label})` : o.targetId)).join(', '),
             e.descriptif || '', e.source?.fichier ? [e.source.fichier, e.source.endroit].filter(Boolean).join(', ') : '', e.source?.extrait || ''];
     });

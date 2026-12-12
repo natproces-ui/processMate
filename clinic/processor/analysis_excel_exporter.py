@@ -9,37 +9,41 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
-# ─── Palette (FF prefix = opaque) ────────────────────────────
-BLUE_DARK  = "FF1E3A5F"
-BLUE_MID   = "FF2D6A9F"
-BLUE_LIGHT = "FFD9EAF7"
-GREY_BG    = "FFF8F9FA"
-WHITE      = "FFFFFFFF"
+# ─── Charte (même que les Word et les autres Excel) ──────────
+# Arial, texte presque noir, gris foncé pour le secondaire, filets fins, en-têtes soulignés d'un filet pétrole.
+# Pas d'aplats ni de lignes alternées ; l'ambre est réservé aux défaillances (manquant, bloquant, critique).
+INK    = "FF1A1A1A"
+MUTED  = "FF4D4D4D"
+PETROL = "FF0B6E80"
+AMBER  = "FFB45309"
+RULE   = "FFCFCFCF"
+NONE   = None
 
 COVERAGE_COLORS = {
-    "couvert":        ("FFE8F8F5", "FF1E8449"),
-    "partiel":        ("FFFFF3CD", "FF9A6A00"),
-    "manquant":       ("FFFDECEA", "FFC0392B"),
-    "non_applicable": ("FFF8F9FA", "FF6C757D"),
+    "couvert":        (NONE, PETROL),
+    "partiel":        (NONE, AMBER),
+    "manquant":       (NONE, AMBER),
+    "non_applicable": (NONE, MUTED),
 }
 COVERAGE_LABELS = {
-    "couvert": "✓ Couvert", "partiel": "~ Partiel",
-    "manquant": "✗ Manquant", "non_applicable": "— N/A",
+    "couvert": "Couvert", "partiel": "Partiel",
+    "manquant": "Manquant", "non_applicable": "Sans objet",
 }
 CRIT_COLORS = {
-    "critical": ("FFFDECEA", "FFC0392B"), "high": ("FFFEF3E2", "FFD35400"),
-    "medium":   ("FFFFF8E1", "FFB7800A"), "low":  ("FFF0F4F8", "FF546E7A"),
+    "critical": (NONE, AMBER), "high": (NONE, AMBER),
+    "medium":   (NONE, INK),   "low":  (NONE, MUTED),
 }
+PRIORITY_FR = {"critical": "critique", "high": "haute", "medium": "moyenne", "low": "basse"}
 CRIT_LABELS = {"critical": "Critique", "high": "Élevé", "medium": "Moyen", "low": "Faible"}
 
-def _font(bold=False, size=10, color="FF000000", italic=False):
-    return Font(name="Calibri", bold=bold, size=size, color=color, italic=italic)
+def _font(bold=False, size=10, color=INK, italic=False):
+    return Font(name="Arial", bold=bold, size=size, color=color, italic=italic)
 
-def _fill(hex8): return PatternFill(fill_type="solid", fgColor=hex8)
+def _fill(hex8):
+    return PatternFill(fill_type=None) if not hex8 else PatternFill(fill_type="solid", fgColor=hex8)
 
-def _border(style="thin", color="FFD0D7DE"):
-    s = Side(style=style, color=color)
-    return Border(left=s, right=s, top=s, bottom=s)
+def _border(style="thin", color=RULE):
+    return Border(bottom=Side(style=style, color=color))
 
 def _align(wrap=True, h="left", v="top"):
     return Alignment(wrap_text=wrap, horizontal=h, vertical=v)
@@ -54,19 +58,18 @@ def _row_height(texts, col_widths):
     return min(max(mx * 14, 18), 220)
 
 def _write_title(ws, title, ncols):
-    ws.merge_cells(f"A1:{get_column_letter(ncols)}1")
     c = ws["A1"]
-    c.value = title; c.font = _font(bold=True, size=13, color="FFFFFFFF")
-    c.fill = _fill(BLUE_DARK); c.alignment = _align(wrap=False, h="center", v="center")
+    c.value = title; c.font = _font(bold=True, size=15)
+    c.alignment = _align(wrap=False, h="left", v="center")
     ws.row_dimensions[1].height = 30
 
 def _write_headers(ws, col_defs, row=2):
-    ws.row_dimensions[row].height = 30
+    ws.row_dimensions[row].height = 24
     for ci, (label, width) in enumerate(col_defs, 1):
         c = ws.cell(row=row, column=ci, value=label)
-        c.font = _font(bold=True, size=10, color="FF1E3A5F")
-        c.fill = _fill(BLUE_LIGHT); c.alignment = _align(wrap=True, h="center", v="center")
-        c.border = _border("medium", "FF4A90D9")
+        c.font = _font(bold=True, size=10)
+        c.alignment = _align(wrap=True, h="left", v="bottom")
+        c.border = _border("medium", PETROL)
         ws.column_dimensions[get_column_letter(ci)].width = width
 
 # ─── Template Impact ──────────────────────────────────────────
@@ -81,7 +84,7 @@ IMPACT_COLS = [
 def _write_impact_sheet(ws, analysis, title_prefix):
     ws.title = "Analyse"
     ws.sheet_view.showGridLines = False
-    _write_title(ws, f"{title_prefix} — ProcessMate", len(IMPACT_COLS))
+    _write_title(ws, title_prefix, len(IMPACT_COLS))
     _write_headers(ws, IMPACT_COLS)
 
     for ri, item in enumerate(analysis, start=3):
@@ -89,10 +92,10 @@ def _write_impact_sheet(ws, analysis, title_prefix):
         cov  = item.get("coverage_status", "manquant")
         crit_bg, crit_fg = CRIT_COLORS.get(crit, CRIT_COLORS["medium"])
         cov_bg, cov_fg   = COVERAGE_COLORS.get(cov, COVERAGE_COLORS["manquant"])
-        row_bg = WHITE if ri % 2 == 1 else GREY_BG
+        row_bg = NONE
 
         actions_text = "\n".join(
-            f"• [{a.get('priority','').upper()}] {a.get('title','')} — {a.get('description','')}"
+            f"{a.get('title','')} (priorité {PRIORITY_FR.get((a.get('priority') or '').lower(), a.get('priority'))}) : {a.get('description','')}" if a.get('priority') else f"{a.get('title','')} : {a.get('description','')}"
             for a in (item.get("recommended_actions") or [])
         )
         proc_label = f"{item.get('procedure_ref','') or ''} {item.get('procedure_nom','') or ''}".strip()
@@ -117,11 +120,11 @@ def _write_impact_sheet(ws, analysis, title_prefix):
             c = ws.cell(row=ri, column=ci, value=value)
             c.border = _border()
             if ci == 6:  # Couverture
-                c.font = _font(bold=True, size=9, color=cov_fg)
-                c.fill = _fill(cov_bg); c.alignment = _align(wrap=False, h="center", v="center")
+                c.font = _font(bold=True, size=10, color=cov_fg)
+                c.fill = _fill(cov_bg); c.alignment = _align(wrap=False, h="left", v="top")
             elif ci == 11:  # Criticité
-                c.font = _font(bold=True, size=9, color=crit_fg)
-                c.fill = _fill(crit_bg); c.alignment = _align(wrap=False, h="center", v="center")
+                c.font = _font(bold=crit in ("critical", "high"), size=10, color=crit_fg)
+                c.fill = _fill(crit_bg); c.alignment = _align(wrap=False, h="left", v="top")
             else:
                 c.font = _font(size=10); c.fill = _fill(row_bg); c.alignment = _align()
 
@@ -140,7 +143,7 @@ CHECKLIST_COLS = [
 def _write_checklist_sheet(ws, analysis, title_prefix):
     ws.title = "Checklist"
     ws.sheet_view.showGridLines = False
-    _write_title(ws, f"{title_prefix} — ProcessMate", len(CHECKLIST_COLS))
+    _write_title(ws, title_prefix, len(CHECKLIST_COLS))
     _write_headers(ws, CHECKLIST_COLS)
 
     for ri, item in enumerate(analysis, start=3):
@@ -148,7 +151,7 @@ def _write_checklist_sheet(ws, analysis, title_prefix):
         cov  = item.get("coverage_status", "manquant")
         crit_bg, crit_fg = CRIT_COLORS.get(crit, CRIT_COLORS["medium"])
         cov_bg, cov_fg   = COVERAGE_COLORS.get(cov, COVERAGE_COLORS["manquant"])
-        row_bg = WHITE if ri % 2 == 1 else GREY_BG
+        row_bg = NONE
 
         first_action = (item.get("recommended_actions") or [{}])[0]
         proc_label = f"{item.get('procedure_ref','') or ''} {item.get('procedure_nom','') or ''}".strip()
@@ -169,11 +172,11 @@ def _write_checklist_sheet(ws, analysis, title_prefix):
             c = ws.cell(row=ri, column=ci, value=value)
             c.border = _border()
             if ci == 3:  # Statut
-                c.font = _font(bold=True, size=9, color=cov_fg)
-                c.fill = _fill(cov_bg); c.alignment = _align(wrap=False, h="center", v="center")
+                c.font = _font(bold=True, size=10, color=cov_fg)
+                c.fill = _fill(cov_bg); c.alignment = _align(wrap=False, h="left", v="top")
             elif ci == 8:  # Criticité
-                c.font = _font(bold=True, size=9, color=crit_fg)
-                c.fill = _fill(crit_bg); c.alignment = _align(wrap=False, h="center", v="center")
+                c.font = _font(bold=crit in ("critical", "high"), size=10, color=crit_fg)
+                c.fill = _fill(crit_bg); c.alignment = _align(wrap=False, h="left", v="top")
             else:
                 c.font = _font(size=10); c.fill = _fill(row_bg); c.alignment = _align()
 
@@ -189,12 +192,7 @@ def _write_summary_sheet(ws, artifact, summary, open_questions, analysis):
     ws.column_dimensions["A"].width = 28
     ws.column_dimensions["B"].width = 100
 
-    ws.merge_cells("A1:B1")
-    ws["A1"].value = "SYNTHÈSE D'ANALYSE"
-    ws["A1"].font = _font(bold=True, size=12, color="FFFFFFFF")
-    ws["A1"].fill = _fill(BLUE_MID)
-    ws["A1"].alignment = _align(wrap=False, h="center", v="center")
-    ws.row_dimensions[1].height = 28
+    _write_title(ws, "Synthèse de l'analyse", 2)
 
     covered  = sum(1 for a in analysis if a.get("coverage_status") == "couvert")
     partial  = sum(1 for a in analysis if a.get("coverage_status") == "partiel")
@@ -208,41 +206,38 @@ def _write_summary_sheet(ws, artifact, summary, open_questions, analysis):
         ("Sources identifiées", ", ".join(summary.get("sources_identified") or [])),
         ("Non impactées",       ", ".join(summary.get("procedures_not_impacted") or [])),
         ("Points analysés",     str(len(analysis))),
-        ("Couverts ✓",          str(covered)),
-        ("Partiels ~",          str(partial)),
-        ("Manquants ✗",         str(missing)),
+        ("Couverts",          str(covered)),
+        ("Partiels",          str(partial)),
+        ("Manquants",         str(missing)),
         ("Prioritaires",        str(critical)),
     ]
     for i, (label, value) in enumerate(rows, 2):
         ws.row_dimensions[i].height = max(18, min(14 * max(1, len(str(value)) // 90), 100))
         lc = ws.cell(row=i, column=1, value=label)
-        lc.font = _font(bold=True, size=10, color="FF1E3A5F")
-        lc.fill = _fill(BLUE_LIGHT if i % 2 == 0 else WHITE)
+        lc.font = _font(bold=True, size=10)
         lc.alignment = _align(wrap=False, h="left", v="top"); lc.border = _border()
         vc = ws.cell(row=i, column=2, value=value)
         vc.font = _font(size=10)
-        vc.fill = _fill(BLUE_LIGHT if i % 2 == 0 else WHITE)
         vc.alignment = _align(wrap=True, h="left", v="top"); vc.border = _border()
 
     if open_questions:
         row_q = len(rows) + 3
-        ws.merge_cells(f"A{row_q}:B{row_q}")
         hc = ws[f"A{row_q}"]
-        hc.value = "QUESTIONS OUVERTES"
-        hc.font = _font(bold=True, size=10, color="FFFFFFFF")
-        hc.fill = _fill(BLUE_MID); hc.alignment = _align(wrap=False, h="center", v="center")
-        ws.row_dimensions[row_q].height = 22
+        hc.value = "Questions ouvertes"
+        hc.font = _font(bold=True, size=12)
+        hc.alignment = _align(wrap=False, h="left", v="bottom")
+        ws.row_dimensions[row_q].height = 24
+        _write_headers(ws, [("Objet", 28), ("Question", 100)], row=row_q + 1)
+        row_q += 1
 
         for qi, q in enumerate(open_questions, row_q + 1):
             blocking = q.get("blocking", False)
             ws.row_dimensions[qi].height = max(18, min(14 * max(1, len(q.get("question","")) // 90), 100))
-            lc = ws.cell(row=qi, column=1, value=f"{'🔴 Bloquant' if blocking else '🟡 À clarifier'} — {q.get('target','')}")
-            lc.font = _font(bold=True, size=9, color="FFC0392B" if blocking else "FFB7800A")
-            lc.fill = _fill("FFFDECEA" if blocking else "FFFFF8E1")
+            lc = ws.cell(row=qi, column=1, value=f"{'Bloquant' if blocking else 'À clarifier'} : {q.get('target','')}")
+            lc.font = _font(bold=True, size=10, color=AMBER if blocking else INK)
             lc.alignment = _align(wrap=True); lc.border = _border()
             vc = ws.cell(row=qi, column=2, value=q.get("question", ""))
             vc.font = _font(size=10)
-            vc.fill = _fill("FFFDECEA" if blocking else "FFFFF8E1")
             vc.alignment = _align(wrap=True); vc.border = _border()
 
     ws.freeze_panes = "A2"
@@ -256,12 +251,12 @@ def _write_log_sheet(ws, analysis_log):
         ("Procédure", 30), ("Sections examinées", 36),
         ("Résultats", 68), ("Points", 10), ("Justification", 54),
     ]
-    _write_title(ws, "JOURNAL D'ANALYSE IA", len(col_defs))
+    _write_title(ws, "Journal d'analyse", len(col_defs))
     _write_headers(ws, col_defs)
 
     for ri, entry in enumerate(analysis_log, 3):
         n = entry.get("points_analyzed") or 0
-        row_bg = "FFE8F8F5" if n > 0 else (WHITE if ri % 2 == 1 else GREY_BG)
+        row_bg = NONE
         row_data = [
             entry.get("procedure_nom", ""),
             ", ".join(entry.get("examined_sections") or []),
@@ -274,8 +269,8 @@ def _write_log_sheet(ws, analysis_log):
             c = ws.cell(row=ri, column=ci, value=value)
             c.border = _border(); c.fill = _fill(row_bg)
             if ci == 4:
-                c.font = _font(bold=True, size=11, color="FF1E8449" if n > 0 else "FF6C757D")
-                c.alignment = _align(wrap=False, h="center", v="center")
+                c.font = _font(bold=n > 0, size=10, color=PETROL if n > 0 else MUTED)
+                c.alignment = _align(wrap=False, h="right", v="top")
             else:
                 c.font = _font(size=10); c.alignment = _align()
 
@@ -303,11 +298,14 @@ def generate_analysis_excel(
     ws_summary = wb.create_sheet()
     _write_summary_sheet(ws_summary, artifact, summary, open_questions, analysis)
 
+    wb.move_sheet(ws_summary, offset=-1)
+    wb.active = 0
+
     if analysis_log:
         ws_log = wb.create_sheet()
         _write_log_sheet(ws_log, analysis_log)
 
-    wb.properties.title = f"{intent_label} — ProcessMate"
+    wb.properties.title = intent_label
     wb.properties.creator = "ProcessMate"
 
     buf = io.BytesIO()

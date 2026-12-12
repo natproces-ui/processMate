@@ -79,7 +79,7 @@ export function dossierXlsx(d: Dossier): Promise<Blob> {
         name: 'Synthèse', title: `Dossier applicatif ${d.tool}`, subtitle: sub,
         figures: [[String(d.procedures.length), 'procédures'], [String(nSteps), 'étapes'], [String(actors.size), 'acteurs'], [String(d.exchanges.length), 'applicatifs en échange']],
         columns: [{ header: 'Procédure', width: 46, bold: true }, { header: 'Réf.', width: 16 }, { header: 'Étapes', width: 10, num: true },
-            { header: 'Acteurs', width: 40 }, { header: 'Autres applicatifs', width: 34 }, { header: 'Règles qui le citent', width: 12, num: true }],
+            { header: 'Acteurs', width: 40 }, { header: 'Autres applicatifs', width: 34 }, { header: 'Règles', width: 10, num: true }],
         rows: d.procedures.map(p => [p.title, p.ref, p.steps.length,
             [...new Set(p.steps.map(s => s.acteur).filter(Boolean))].join(', '),
             [...new Set(p.steps.flatMap(s => s.applicatifs.split(/\s*[,;]\s*/)).filter(n => n && n.toLowerCase() !== d.tool.toLowerCase()))].join(', '),
@@ -91,6 +91,17 @@ export function dossierXlsx(d: Dossier): Promise<Blob> {
         rows: d.procedures.flatMap(p => p.steps.map(s => [p.title, p.ref, Number(s.id) || s.id, s.etape, actorOf(s), s.applicatifs, s.description, s.declencheur, s.ecrans.join(', ')])),
     }];
     const f = d.fiche;
+    const identite: [string, string][] = f ? ([
+        ['Rôle', f.tool.description || ''], ['Éditeur', f.tool.vendor || ''],
+        ['Responsable métier', f.tool.business_owner || ''], ['Responsable IT', f.tool.it_owner || ''],
+        ['Cycle de vie', f.tool.lifecycle ? LIFECYCLE_LABELS[f.tool.lifecycle] : ''],
+        ['Criticité', f.tool.criticality ? CRITICALITY_LABELS[f.tool.criticality] : ''],
+    ] as [string, string][]).filter(([, v]) => v.trim()) : [];
+    if (identite.length) sheets.splice(1, 0, {
+        name: 'Identité', title: `Fiche d’identité de ${d.tool}`, subtitle: sub,
+        columns: [{ header: 'Rubrique', width: 24, bold: true }, { header: 'Valeur', width: 90 }],
+        rows: identite,
+    });
     if (f?.screens.length) sheets.push({
         name: 'Écrans', title: `Écrans de ${d.tool}`, subtitle: 'Un écran par bloc de lignes, avec ses champs',
         columns: [{ header: 'Écran', width: 30, bold: true }, { header: 'Description', width: 60 }, { header: 'Champ', width: 30 }, { header: 'Type', width: 14 }, { header: 'Obligatoire', width: 12 }, { header: 'Exemple', width: 22 }],

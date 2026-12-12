@@ -3,7 +3,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { saveAs } from 'file-saver';
-import * as XLSX from 'xlsx';
+import { BPMN_TYPE_FR, xlsxPro } from '@/lib/xlsxPro';
 import { Download, Search, Filter, ChevronDown, ChevronUp, Network, AlertTriangle, Plus, Trash2 } from 'lucide-react';
 import { generateBPMN, Table1Row } from '@/logic/bpmnGenerator';
 import BPMNViewer from '@/components/BPMNViewer';
@@ -176,12 +176,15 @@ export default function TableComponent({ dotSource }: TableComponentProps) {
         setRows(newRows);
     };
 
-    const exportToExcel = () => {
-        const ws = XLSX.utils.json_to_sheet(rows);
-        const wb = XLSX.utils.book_new();
-        XLSX.utils.book_append_sheet(wb, ws, 'Processus');
-        const excelBuffer = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
-        const blob = new Blob([excelBuffer], { type: 'application/octet-stream' });
+    const exportToExcel = async () => {
+        const blob = await xlsxPro([{
+            name: 'Processus', title: 'Processus métier', subtitle: `Déduit du code source, édité le ${new Date().toLocaleDateString('fr-FR')}`,
+            columns: [{ header: 'N°', width: 6, num: true }, { header: 'Étape', width: 40, bold: true }, { header: 'Type', width: 13 },
+                { header: 'Département', width: 20 }, { header: 'Acteur', width: 22 }, { header: 'Applicatif', width: 18 },
+                { header: 'Condition', width: 26 }, { header: 'Si oui', width: 10 }, { header: 'Si non', width: 10 }, { header: 'Actions', width: 50 }],
+            rows: rows.map(r => [/^\d+$/.test(r.id) ? Number(r.id) : r.id, r.étape, BPMN_TYPE_FR[r.typeBpmn] || r.typeBpmn,
+                r.département, r.acteur, r.outil, r.condition, r.outputOui, r.outputNon, r.actions]),
+        }], { title: 'Processus métier' });
         saveAs(blob, 'processus_metier.xlsx');
     };
 
