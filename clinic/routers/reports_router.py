@@ -263,272 +263,159 @@ def _get_campaign_full(campaign_id: str) -> dict:
 
 # ─── Assemblage Word ───────────────────────────────────────────
 
+_PRIO_FR = {"haute": "Haute", "moyenne": "Moyenne", "faible": "Faible"}
+_DIAG_FR = {"positif": "Positif", "acceptable": "Acceptable", "attention": "Attention requise", "critique": "Critique"}
+_PROC_ORDER = {"blocked": 0, "in_progress": 1, "pending": 2, "formalized": 3, "validated": 4}
+
+
+def _date_fr(v) -> str:
+    """2026-09-01 (ou horodatage) : 01/09/2026."""
+    s = str(v or "")[:10]
+    return f"{s[8:10]}/{s[5:7]}/{s[:4]}" if len(s) == 10 and s[4] == "-" and s[7] == "-" else s
+
+
+def _period(start, end) -> str:
+    fmt = _date_fr
+    s, e = fmt(start), fmt(end)
+    if s and e:
+        return f"du {s} au {e}"
+    return f"à partir du {s}" if s else (f"jusqu'au {e}" if e else "Non précisée")
+
+
+def _diagnostic(d, value: str):
+    """Diagnostic en une ligne : libellé gris foncé, verdict en gras (ambre seulement si attention ou critique)."""
+    from processor.word_pro import rgb, GRIS
+    p = d.doc.add_paragraph(); p.paragraph_format.space_after = Pt(8)
+    r = p.add_run("Diagnostic : "); r.font.size = Pt(10.5); r.font.color.rgb = rgb(GRIS)
+    r = p.add_run(_DIAG_FR.get(value, value or "Non établi")); r.font.size = Pt(10.5); r.font.bold = True
+    if value in ("attention", "critique"):
+        r.font.color.rgb = rgb("B45309")
+
+
+def _recommandations(d, recs: list, with_owner: bool):
+    order = {"haute": 0, "moyenne": 1, "faible": 2}
+    recs = sorted(recs, key=lambda x: order.get(x.get("priorite", "moyenne"), 1))
+    headers = ["Priorité", "Action", "Description"] + (["Responsable"] if with_owner else [])
+    widths = [2.2, 4.6, 7.2, 3] if with_owner else [2.2, 5, 9.8]
+    d.table(headers, [[_PRIO_FR.get(x.get("priorite", ""), x.get("priorite", "")), x.get("action", ""), x.get("description", "")]
+                      + ([x.get("responsable", "")] if with_owner else []) for x in recs], widths, bold_first=True)
+
+
 def _build_docx(campaign: dict, narrative: dict) -> bytes:
-    doc = Document()
-
-    # ── Marges ──────────────────────────────────────────────────
-    for section in doc.sections:
-        section.top_margin    = Cm(2.5)
-        section.bottom_margin = Cm(2.5)
-        section.left_margin   = Cm(3)
-        section.right_margin  = Cm(2.5)
-
-    # Force la mise à jour automatique du TOC à l'ouverture
-    _enable_auto_update_fields(doc)
+    """Rapport d'un projet de formalisation, pour son sponsor : la décision d'abord (résumé, diagnostic), puis
+    l'avancement, les blocages, le détail des procédures, les recommandations et la conclusion."""
+    from processor.word_pro import ProDoc
 
     stats = campaign.get("stats", {})
     procs = campaign.get("procedures", [])
-    now_str = datetime.utcnow().strftime("%d/%m/%Y à %H:%M")
-    diagnostic = narrative.get("diagnostic", "attention")
+    title = campaign.get("title") or "Projet"
+    d = ProDoc(title, "Rapport de projet de formalisation", header_label=f"Rapport de projet, {title}", part_breaks=False)
+    d.cover("Rapport de projet", [
+        ("Statut", CAMPAIGN_STATUS_FR.get(campaign.get("status", ""), campaign.get("status", "") or "Non précisé")),
+        ("Période", _period(campaign.get("start_date"), campaign.get("end_date"))),
+        ("Avancement", f'{stats.get("progress_pct", 0)} %, {stats.get("done", 0)} procédures formalisées sur {stats.get("total", 0)}'),
+        ("Diagnostic", _DIAG_FR.get(narrative.get("diagnostic", ""), "Non établi")),
+        ("Édité le", datetime.utcnow().strftime("%d/%m/%Y")),
+    ], campaign.get("description") or "")
+    d.toc()
 
-    # ── PAGE DE GARDE ────────────────────────────────────────────
-    # Bandeau titre
-    cover = doc.add_paragraph()
-    _para_spacing(cover, before=40, after=8)
-    cover.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    pPr = cover._p.get_or_add_pPr()
-    shd = OxmlElement("w:shd"); shd.set(qn("w:val"), "clear")
-    shd.set(qn("w:color"), "auto"); shd.set(qn("w:fill"), _hex(BLUE_PRIMARY))
-    pPr.append(shd)
-    r = cover.add_run("  RAPPORT DE PROJET DE FORMALISATION  ")
-    r.font.bold = True; r.font.size = Pt(18)
-    r.font.color.rgb = WHITE; r.font.name = "Calibri"
+    d.h1("1. Résumé")
+    _diagnostic(d, narrative.get("diagnostic", ""))
+    d.para(narrative.get("resume_executif", ""))
 
-    # Titre campagne
-    t = doc.add_paragraph(campaign.get("title", "Campagne"))
-    _para_spacing(t, before=16, after=6)
-    t.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    t.runs[0].font.bold = True; t.runs[0].font.size = Pt(16)
-    t.runs[0].font.color.rgb = BLUE_PRIMARY; t.runs[0].font.name = "Calibri"
+    d.h1("2. Avancement")
+    d.key_figures([(str(stats.get("total", 0)), "procédures"), (str(stats.get("done", 0)), "formalisées"),
+                   (str(stats.get("in_progress", 0)), "en cours"), (str(stats.get("pending", 0)), "à démarrer")])
+    d.progress(stats.get("progress_pct", 0), "formalisé")
+    if narrative.get("analyse_avancement"):
+        d.para(narrative["analyse_avancement"])
 
-    # Diagnostic
-    diag_para = doc.add_paragraph()
-    _para_spacing(diag_para, before=4, after=16)
-    diag_para.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    dr = diag_para.add_run(f"● {DIAGNOSTIC_LABEL.get(diagnostic, 'ATTENTION')}")
-    dr.font.bold = True; dr.font.size = Pt(11)
-    dr.font.color.rgb = DIAGNOSTIC_COLOR.get(diagnostic, ORANGE)
-    dr.font.name = "Calibri"
-
-    # Tableau de synthèse couverture
-    tbl = doc.add_table(rows=4, cols=2)
-    tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
-    tbl.style = "Table Grid"
-    rows_data = [
-        ("Statut", CAMPAIGN_STATUS_FR.get(campaign.get("status", ""), campaign.get("status", ""))),
-        ("Période", f'{campaign.get("start_date") or "N/A"}  →  {campaign.get("end_date") or "N/A"}'),
-        ("Avancement", f'{stats.get("progress_pct", 0)}%  ({stats.get("done", 0)} / {stats.get("total", 0)} procédures)'),
-        ("Généré le", now_str),
-    ]
-    for i, (label, value) in enumerate(rows_data):
-        row = tbl.rows[i]
-        row.cells[0].text = label
-        row.cells[1].text = value
-        _set_cell_bg(row.cells[0], BLUE_PALE)
-        for cell in row.cells:
-            cell.paragraphs[0].runs[0].font.size = Pt(10)
-            cell.paragraphs[0].runs[0].font.name = "Calibri"
-            _set_cell_border(cell)
-        row.cells[0].paragraphs[0].runs[0].font.bold = True
-        row.cells[0].paragraphs[0].runs[0].font.color.rgb = BLUE_PRIMARY
-
-    # Description
-    if campaign.get("description"):
-        desc = doc.add_paragraph(campaign["description"])
-        _para_spacing(desc, before=12, after=4)
-        desc.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        desc.runs[0].font.size = Pt(10); desc.runs[0].font.italic = True
-        desc.runs[0].font.color.rgb = GREY_TEXT; desc.runs[0].font.name = "Calibri"
-
-    doc.add_page_break()
-
-    # ── SOMMAIRE ─────────────────────────────────────────────────
-    s = doc.add_paragraph("SOMMAIRE")
-    _para_spacing(s, before=0, after=8)
-    s.runs[0].font.bold = True; s.runs[0].font.size = Pt(13)
-    s.runs[0].font.color.rgb = BLUE_PRIMARY; s.runs[0].font.name = "Calibri"
-    _add_toc(doc)
-    doc.add_page_break()
-
-    # ── 1. RÉSUMÉ EXÉCUTIF ────────────────────────────────────────
-    _heading(doc, "1. Résumé exécutif", level=1)
-    _body(doc, narrative.get("resume_executif", ""))
-
-    # ── 2. TABLEAU DE BORD ────────────────────────────────────────
-    _heading(doc, "2. Tableau de bord", level=1)
-
-    tbl2 = doc.add_table(rows=2, cols=4)
-    tbl2.alignment = WD_TABLE_ALIGNMENT.CENTER
-    tbl2.style = "Table Grid"
-    headers = ["Total", "Formalisées", "En cours", "En attente"]
-    values = [
-        str(stats.get("total", 0)),
-        str(stats.get("done", 0)),
-        str(stats.get("in_progress", 0)),
-        str(stats.get("pending", 0)),
-    ]
-    for i, h in enumerate(headers):
-        cell = tbl2.rows[0].cells[i]
-        cell.text = h
-        _set_cell_bg(cell, BLUE_PRIMARY)
-        p = cell.paragraphs[0]
-        p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        p.runs[0].font.bold = True; p.runs[0].font.size = Pt(10)
-        p.runs[0].font.color.rgb = WHITE; p.runs[0].font.name = "Calibri"
-        _set_cell_border(cell)
-    for i, v in enumerate(values):
-        cell = tbl2.rows[1].cells[i]
-        cell.text = v
-        _set_cell_bg(cell, BLUE_PALE)
-        p = cell.paragraphs[0]
-        p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        p.runs[0].font.bold = True; p.runs[0].font.size = Pt(14)
-        p.runs[0].font.color.rgb = BLUE_PRIMARY; p.runs[0].font.name = "Calibri"
-        _set_cell_border(cell)
-
-    # Barre de progression textuelle
-    pct = stats.get("progress_pct", 0)
-    filled = round(pct / 5)
-    bar = "█" * filled + "░" * (20 - filled)
-    prog = doc.add_paragraph(f"\n  {bar}  {pct}%")
-    _para_spacing(prog, before=6, after=10)
-    prog.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    prog.runs[0].font.size = Pt(12); prog.runs[0].font.name = "Courier New"
-    prog.runs[0].font.color.rgb = BLUE_LIGHT
-
-    # ── 3. ANALYSE DE L'AVANCEMENT ────────────────────────────────
-    _heading(doc, "3. Analyse de l'avancement", level=1)
-    _body(doc, narrative.get("analyse_avancement", ""))
-
-    # ── 4. POINTS DE BLOCAGE ──────────────────────────────────────
-    _heading(doc, "4. Points de blocage", level=1)
+    d.h1("3. Points de blocage")
     blocages = narrative.get("points_blocage") or []
     if blocages:
         for i, b in enumerate(blocages, 1):
-            sub = doc.add_paragraph(f"{i}. {b.get('titre', '')}")
-            _para_spacing(sub, before=6, after=2)
-            sub.runs[0].font.bold = True; sub.runs[0].font.size = Pt(10.5)
-            sub.runs[0].font.color.rgb = BLUE_PRIMARY; sub.runs[0].font.name = "Calibri"
-            desc_p = _body(doc, b.get("description", ""))
-            pids = b.get("procedures_impactees") or []
-            if pids:
-                imp = _body(doc, "Procédures impactées : " + ", ".join(pids))
-                imp.runs[0].font.italic = True
+            d.h3(f"{i}. {b.get('titre', '')}")
+            d.para(b.get("description", ""))
+            if b.get("procedures_impactees"):
+                d.muted("Procédures concernées : " + ", ".join(b["procedures_impactees"]))
     else:
-        _body(doc, "Aucun point de blocage majeur identifié.")
+        d.para("Aucun point de blocage majeur relevé.")
 
-    # ── 5. DÉTAIL DES PROCÉDURES ──────────────────────────────────
-    _heading(doc, "5. Détail des procédures", level=1)
+    d.h1("4. Procédures du projet")
     if procs:
-        col_widths = [Inches(0.4), Inches(1.2), Inches(2.4), Inches(1.1), Inches(1.0), Inches(0.9)]
-        tbl3 = doc.add_table(rows=1, cols=6)
-        tbl3.alignment = WD_TABLE_ALIGNMENT.CENTER
-        tbl3.style = "Table Grid"
-        # Largeurs
-        for j, w in enumerate(col_widths):
-            for cell in [row.cells[j] for row in tbl3.rows]:
-                cell.width = w
-
-        headers3 = ["#", "Référence", "Nom", "Statut", "Responsable", "Étapes"]
-        hdr_row = tbl3.rows[0]
-        for j, h in enumerate(headers3):
-            c = hdr_row.cells[j]
-            c.text = h
-            _set_cell_bg(c, BLUE_PRIMARY)
-            c.paragraphs[0].alignment = WD_ALIGN_PARAGRAPH.CENTER
-            if c.paragraphs[0].runs:
-                r = c.paragraphs[0].runs[0]
-                r.font.bold = True; r.font.size = Pt(9)
-                r.font.color.rgb = WHITE; r.font.name = "Calibri"
-            _set_cell_border(c)
-
-        for idx, p in enumerate(procs, 1):
-            row = tbl3.add_row()
-            lc = p.get("lifecycle") or {}
-            stages_str = f'{lc.get("stages_done", 0)}/{lc.get("stages_total", 6)}'
-            row_bg = GREY_LIGHT if idx % 2 == 0 else WHITE
-            data = [
-                str(idx),
-                p.get("procedure_ref") or "—",
-                p.get("procedure_nom") or "—",
-                PROC_STATUS_FR.get(p.get("status", "pending"), p.get("status", "")),
-                p.get("responsible_name") or "—",
-                stages_str,
-            ]
-            for j, val in enumerate(data):
-                c = row.cells[j]
-                c.text = val
-                _set_cell_bg(c, row_bg)
-                c.paragraphs[0].alignment = WD_ALIGN_PARAGRAPH.CENTER if j != 2 else WD_ALIGN_PARAGRAPH.LEFT
-                if c.paragraphs[0].runs:
-                    r = c.paragraphs[0].runs[0]
-                    r.font.size = Pt(9); r.font.name = "Calibri"
-                    r.font.color.rgb = GREY_TEXT
-                _set_cell_border(c)
+        ordered = sorted(procs, key=lambda p: (_PROC_ORDER.get(p.get("status", "pending"), 9), p.get("procedure_ref") or ""))
+        d.table(["Réf.", "Procédure", "Statut", "Responsable", "Cycle"],
+                [[p.get("procedure_ref") or "", p.get("procedure_nom") or "",
+                  PROC_STATUS_FR.get(p.get("status", "pending"), p.get("status", "")),
+                  "" if p.get("responsible_name") in (None, "—") else p.get("responsible_name"),
+                  f'{(p.get("lifecycle") or {}).get("stages_done", 0)} / {(p.get("lifecycle") or {}).get("stages_total", 6)}']
+                 for p in ordered], [2.6, 7, 2.6, 3.2, 1.6], num_cols=(4,), size=9)
     else:
-        _body(doc, "Aucune procédure dans ce projet.")
+        d.para("Aucune procédure dans ce projet.")
 
-    # ── 6. RECOMMANDATIONS ────────────────────────────────────────
-    _heading(doc, "6. Recommandations", level=1)
-    recs = narrative.get("recommandations") or []
-    PRIO_COLORS = {"haute": RED, "moyenne": ORANGE, "faible": GREEN}
-    if recs:
-        rec_tbl = doc.add_table(rows=1, cols=4)
-        rec_tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
-        rec_tbl.style = "Table Grid"
-        for j, h in enumerate(["Priorité", "Action", "Description", "Responsable"]):
-            c = rec_tbl.rows[0].cells[j]
-            c.text = h
-            _set_cell_bg(c, BLUE_PRIMARY)
-            c.paragraphs[0].alignment = WD_ALIGN_PARAGRAPH.CENTER
-            if c.paragraphs[0].runs:
-                r2 = c.paragraphs[0].runs[0]
-                r2.font.bold = True; r2.font.size = Pt(9)
-                r2.font.color.rgb = WHITE; r2.font.name = "Calibri"
-            _set_cell_border(c)
-        for rec in recs:
-            row = rec_tbl.add_row()
-            prio = rec.get("priorite", "moyenne")
-            data = [prio.upper(), rec.get("action", ""), rec.get("description", ""), rec.get("responsable", "")]
-            for j, val in enumerate(data):
-                c = row.cells[j]
-                c.text = val
-                _set_cell_bg(c, GREY_LIGHT if j % 2 else WHITE)
-                c.paragraphs[0].alignment = WD_ALIGN_PARAGRAPH.CENTER if j == 0 else WD_ALIGN_PARAGRAPH.LEFT
-                if c.paragraphs[0].runs:
-                    r2 = c.paragraphs[0].runs[0]
-                    r2.font.size = Pt(9); r2.font.name = "Calibri"
-                    if j == 0:
-                        r2.font.bold = True
-                        r2.font.color.rgb = PRIO_COLORS.get(prio, ORANGE)
-                    else:
-                        r2.font.color.rgb = GREY_TEXT
-                _set_cell_border(c)
+    d.h1("5. Recommandations")
+    if narrative.get("recommandations"):
+        _recommandations(d, narrative["recommandations"], with_owner=True)
     else:
-        _body(doc, "Aucune recommandation spécifique émise.")
+        d.para("Aucune recommandation particulière.")
 
-    # ── 7. CONCLUSION ──────────────────────────────────────────────
-    _heading(doc, "7. Conclusion", level=1)
-    _body(doc, narrative.get("conclusion", ""))
+    if narrative.get("conclusion"):
+        d.h1("6. Conclusion")
+        d.para(narrative["conclusion"])
+    return d.bytes()
 
-    # ── PIED DE PAGE ───────────────────────────────────────────────
-    footer_para = doc.add_paragraph()
-    _para_spacing(footer_para, before=24, after=0)
-    footer_para.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    hr = OxmlElement("w:pBdr")
-    top = OxmlElement("w:top"); top.set(qn("w:val"), "single")
-    top.set(qn("w:sz"), "4"); top.set(qn("w:color"), _hex(BLUE_LIGHT))
-    hr.append(top)
-    footer_para._p.get_or_add_pPr().append(hr)
-    fr = footer_para.add_run(f"Document généré automatiquement par ProcessMate · {now_str}")
-    fr.font.size = Pt(8); fr.font.italic = True
-    fr.font.color.rgb = GREY_TEXT; fr.font.name = "Calibri"
 
-    # Sérialise en mémoire
-    buf = io.BytesIO()
-    doc.save(buf)
-    buf.seek(0)
-    return buf.read()
+def _build_portfolio_docx(projects: list, narrative: dict) -> bytes:
+    """Rapport de portefeuille : l'état de tous les projets de formalisation en une lecture."""
+    from processor.word_pro import ProDoc
+
+    total_projs = len(projects)
+    total_procs = sum(p["stats"]["total"] for p in projects)
+    done_procs = sum(p["stats"]["done"] for p in projects)
+    avg_pct = round(sum(p["stats"]["progress_pct"] for p in projects) / total_projs) if total_projs else 0
+    d = ProDoc("Portefeuille des projets", "Projets de formalisation des procédures",
+               header_label="Rapport de portefeuille, projets de formalisation", part_breaks=False)
+    d.cover("Rapport de portefeuille", [
+        ("Projets", str(total_projs)), ("Procédures", f"{total_procs}, dont {done_procs} formalisées"),
+        ("Avancement moyen", f"{avg_pct} %"), ("Diagnostic", _DIAG_FR.get(narrative.get("diagnostic_global", ""), "Non établi")),
+        ("Édité le", datetime.utcnow().strftime("%d/%m/%Y")),
+    ])
+    d.toc()
+
+    d.h1("1. Synthèse")
+    _diagnostic(d, narrative.get("diagnostic_global", ""))
+    d.key_figures([(str(total_projs), "projets"), (str(total_procs), "procédures"), (str(done_procs), "formalisées"), (f"{avg_pct} %", "avancement moyen")])
+    d.para(narrative.get("synthese", ""))
+
+    if narrative.get("analyse"):
+        d.h1("2. Analyse de l'avancement")
+        d.para(narrative["analyse"])
+
+    d.h1("3. Projets")
+    status_order = {"blocked": 0, "on_hold": 1, "active": 2, "draft": 3, "completed": 4, "archived": 5}
+    rows = []
+    for p in sorted(projects, key=lambda p: (status_order.get(p.get("status", ""), 9), -p["stats"]["progress_pct"])):
+        s = p["stats"]
+        rows.append([p.get("title", ""), PROJECT_STATUS_FR.get(p.get("status", ""), p.get("status", "")),
+                     f'{s["done"]} / {s["total"]}', f'{s["progress_pct"]} %', _date_fr(p.get("end_date"))])
+    d.table(["Projet", "Statut", "Formalisées", "Avancement", "Échéance"], rows, [6.6, 2.8, 2.6, 2.4, 2.6], num_cols=(2, 3), bold_first=True, size=9)
+
+    d.h1("4. Points critiques")
+    if narrative.get("points_critiques"):
+        d.bullets(narrative["points_critiques"])
+    else:
+        d.para("Aucun point critique relevé.")
+
+    d.h1("5. Recommandations")
+    if narrative.get("recommandations"):
+        _recommandations(d, narrative["recommandations"], with_owner=False)
+    else:
+        d.para("Aucune recommandation particulière.")
+
+    if narrative.get("conclusion"):
+        d.h1("6. Conclusion")
+        d.para(narrative["conclusion"])
+    return d.bytes()
 
 
 # ─── Endpoint ─────────────────────────────────────────────────
@@ -683,178 +570,3 @@ Retourne uniquement du JSON valide (sans markdown) :
     except Exception:
         return {"diagnostic_global": "attention", "synthese": raw[:500], "analyse": "",
                 "points_critiques": [], "recommandations": [], "conclusion": ""}
-
-
-# ─── Word portfolio ────────────────────────────────────────────
-
-def _build_portfolio_docx(projects: list, narrative: dict) -> bytes:
-    doc = Document()
-    for sec in doc.sections:
-        sec.top_margin = Cm(2.5); sec.bottom_margin = Cm(2.5)
-        sec.left_margin = Cm(3);  sec.right_margin = Cm(2.5)
-
-    _enable_auto_update_fields(doc)
-
-    now_str  = datetime.utcnow().strftime("%d/%m/%Y à %H:%M")
-    diag     = narrative.get("diagnostic_global", "attention")
-    diag_cfg = {"positif": (GREEN,"POSITIF"), "acceptable": (BLUE_LIGHT,"ACCEPTABLE"),
-                "attention": (ORANGE,"ATTENTION REQUISE"), "critique": (RED,"CRITIQUE")}
-    diag_color, diag_label = diag_cfg.get(diag, (ORANGE, "ATTENTION REQUISE"))
-
-    total_projs = len(projects)
-    total_procs = sum(p["stats"]["total"] for p in projects)
-    done_procs  = sum(p["stats"]["done"]  for p in projects)
-    avg_pct     = round(sum(p["stats"]["progress_pct"] for p in projects) / total_projs) if total_projs else 0
-
-    # ── PAGE DE GARDE ────────────────────────────────────────────
-    cover = doc.add_paragraph()
-    _para_spacing(cover, before=40, after=8)
-    cover.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    pPr = cover._p.get_or_add_pPr()
-    shd = OxmlElement("w:shd"); shd.set(qn("w:val"), "clear")
-    shd.set(qn("w:color"), "auto"); shd.set(qn("w:fill"), _hex(BLUE_PRIMARY)); pPr.append(shd)
-    _r = cover.add_run("  RAPPORT PORTFOLIO — PROJETS DE FORMALISATION  ")
-    _r.font.bold = True; _r.font.size = Pt(16); _r.font.color.rgb = WHITE; _r.font.name = "Calibri"
-
-    diag_p = doc.add_paragraph()
-    _para_spacing(diag_p, before=10, after=16)
-    diag_p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    dr = diag_p.add_run(f"● {diag_label}")
-    dr.font.bold = True; dr.font.size = Pt(11); dr.font.color.rgb = diag_color; dr.font.name = "Calibri"
-
-    # KPIs page de garde
-    tbl = doc.add_table(rows=2, cols=4); tbl.alignment = WD_TABLE_ALIGNMENT.CENTER; tbl.style = "Table Grid"
-    for j, h in enumerate(["Projets", "Procédures", "Formalisées", "Avancement moyen"]):
-        c = tbl.rows[0].cells[j]; c.text = h
-        _set_cell_bg(c, BLUE_PRIMARY); _set_cell_border(c)
-        c.paragraphs[0].alignment = WD_ALIGN_PARAGRAPH.CENTER
-        if c.paragraphs[0].runs:
-            c.paragraphs[0].runs[0].font.bold = True
-            c.paragraphs[0].runs[0].font.color.rgb = WHITE
-            c.paragraphs[0].runs[0].font.size = Pt(9)
-    for j, v in enumerate([str(total_projs), str(total_procs), str(done_procs), f"{avg_pct}%"]):
-        c = tbl.rows[1].cells[j]; c.text = v
-        _set_cell_bg(c, BLUE_PALE); _set_cell_border(c)
-        c.paragraphs[0].alignment = WD_ALIGN_PARAGRAPH.CENTER
-        if c.paragraphs[0].runs:
-            c.paragraphs[0].runs[0].font.bold = True
-            c.paragraphs[0].runs[0].font.color.rgb = BLUE_PRIMARY
-            c.paragraphs[0].runs[0].font.size = Pt(14)
-
-    gd = doc.add_paragraph(f"\nGénéré le {now_str}")
-    _para_spacing(gd, before=8); gd.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    if gd.runs: gd.runs[0].font.size = Pt(9); gd.runs[0].font.color.rgb = GREY_TEXT
-    doc.add_page_break()
-
-    # ── SOMMAIRE ─────────────────────────────────────────────────
-    s = doc.add_paragraph("SOMMAIRE")
-    _para_spacing(s, before=0, after=8)
-    s.runs[0].font.bold = True; s.runs[0].font.size = Pt(13)
-    s.runs[0].font.color.rgb = BLUE_PRIMARY; s.runs[0].font.name = "Calibri"
-    _add_toc(doc)
-    doc.add_page_break()
-
-    # ── 1. SYNTHÈSE ───────────────────────────────────────────────
-    _heading(doc, "1. Synthèse du portfolio", level=1)
-    _body(doc, narrative.get("synthese", ""))
-
-    # ── 2. ANALYSE ────────────────────────────────────────────────
-    _heading(doc, "2. Analyse de l'avancement", level=1)
-    _body(doc, narrative.get("analyse", ""))
-
-    # ── 3. VUE CONSOLIDÉE DES PROJETS ─────────────────────────────
-    _heading(doc, "3. Vue consolidée des projets", level=1)
-    status_order = {"blocked": 0, "on_hold": 1, "active": 2, "draft": 3, "completed": 4, "archived": 5}
-    sorted_projs = sorted(projects, key=lambda p: status_order.get(p.get("status",""), 9))
-
-    tbl3 = doc.add_table(rows=1, cols=5); tbl3.alignment = WD_TABLE_ALIGNMENT.CENTER; tbl3.style = "Table Grid"
-    for j, h in enumerate(["Projet", "Statut", "Procédures", "Avancement", "Échéance"]):
-        c = tbl3.rows[0].cells[j]; c.text = h
-        _set_cell_bg(c, BLUE_PRIMARY); _set_cell_border(c)
-        c.paragraphs[0].alignment = WD_ALIGN_PARAGRAPH.CENTER
-        if c.paragraphs[0].runs:
-            c.paragraphs[0].runs[0].font.bold = True
-            c.paragraphs[0].runs[0].font.color.rgb = WHITE
-            c.paragraphs[0].runs[0].font.size = Pt(9)
-
-    for idx, p in enumerate(sorted_projs):
-        row = tbl3.add_row()
-        bg = GREY_LIGHT if idx % 2 == 0 else WHITE
-        status_label = PROJECT_STATUS_FR.get(p.get("status", ""), p.get("status", ""))
-        pct = p["stats"]["progress_pct"]
-        bar = "█" * round(pct / 10) + "░" * (10 - round(pct / 10))
-        vals = [
-            p.get("title", "—"),
-            status_label,
-            f'{p["stats"]["total"]} proc. · {p["stats"]["done"]} faites',
-            f'{bar} {pct}%',
-            p.get("end_date", "—")[:10] if p.get("end_date") else "—",
-        ]
-        for j, val in enumerate(vals):
-            c = row.cells[j]; c.text = val
-            _set_cell_bg(c, bg); _set_cell_border(c)
-            c.paragraphs[0].alignment = WD_ALIGN_PARAGRAPH.LEFT if j == 0 else WD_ALIGN_PARAGRAPH.CENTER
-            if c.paragraphs[0].runs:
-                r2 = c.paragraphs[0].runs[0]; r2.font.size = Pt(8); r2.font.name = "Calibri"
-                if j == 3: r2.font.name = "Courier New"; r2.font.size = Pt(8)
-                # Couleur statut
-                if j == 1:
-                    st = p.get("status", "")
-                    r2.font.color.rgb = RED if st == "blocked" else (ORANGE if st == "on_hold" else GREY_TEXT)
-                    r2.font.bold = st in ("blocked", "on_hold")
-                else:
-                    r2.font.color.rgb = GREY_TEXT
-
-    # ── 4. POINTS CRITIQUES ───────────────────────────────────────
-    _heading(doc, "4. Points critiques", level=1)
-    critiques = narrative.get("points_critiques") or []
-    if critiques:
-        for pt in critiques:
-            p_c = doc.add_paragraph(f"• {pt}")
-            _para_spacing(p_c, before=2, after=2)
-            if p_c.runs: p_c.runs[0].font.size = Pt(10); p_c.runs[0].font.color.rgb = GREY_TEXT
-    else:
-        _body(doc, "Aucun point critique identifié.")
-
-    # ── 5. RECOMMANDATIONS ────────────────────────────────────────
-    _heading(doc, "5. Recommandations", level=1)
-    recs = narrative.get("recommandations") or []
-    PRIO_COLORS = {"haute": RED, "moyenne": ORANGE, "faible": GREEN}
-    if recs:
-        rec_tbl = doc.add_table(rows=1, cols=3); rec_tbl.alignment = WD_TABLE_ALIGNMENT.CENTER; rec_tbl.style = "Table Grid"
-        for j, h in enumerate(["Priorité", "Action", "Description"]):
-            c = rec_tbl.rows[0].cells[j]; c.text = h
-            _set_cell_bg(c, BLUE_PRIMARY); _set_cell_border(c)
-            c.paragraphs[0].alignment = WD_ALIGN_PARAGRAPH.CENTER
-            if c.paragraphs[0].runs:
-                c.paragraphs[0].runs[0].font.bold = True
-                c.paragraphs[0].runs[0].font.color.rgb = WHITE
-                c.paragraphs[0].runs[0].font.size = Pt(9)
-        for rec in recs:
-            row = rec_tbl.add_row()
-            prio = rec.get("priorite", "moyenne")
-            for j, val in enumerate([prio.upper(), rec.get("action", ""), rec.get("description", "")]):
-                c = row.cells[j]; c.text = val; _set_cell_border(c)
-                c.paragraphs[0].alignment = WD_ALIGN_PARAGRAPH.CENTER if j == 0 else WD_ALIGN_PARAGRAPH.LEFT
-                if c.paragraphs[0].runs:
-                    r2 = c.paragraphs[0].runs[0]; r2.font.size = Pt(9); r2.font.name = "Calibri"
-                    if j == 0: r2.font.bold = True; r2.font.color.rgb = PRIO_COLORS.get(prio, ORANGE)
-                    else: r2.font.color.rgb = GREY_TEXT
-    else:
-        _body(doc, "Aucune recommandation émise.")
-
-    # ── 6. CONCLUSION ──────────────────────────────────────────────
-    _heading(doc, "6. Conclusion", level=1)
-    _body(doc, narrative.get("conclusion", ""))
-
-    # Pied de page
-    footer = doc.add_paragraph()
-    _para_spacing(footer, before=24); footer.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    hr2 = OxmlElement("w:pBdr"); tp2 = OxmlElement("w:top")
-    tp2.set(qn("w:val"), "single"); tp2.set(qn("w:sz"), "4"); tp2.set(qn("w:color"), _hex(BLUE_LIGHT))
-    hr2.append(tp2); footer._p.get_or_add_pPr().append(hr2)
-    fr = footer.add_run(f"Rapport portfolio généré par ProcessMate · {now_str}")
-    fr.font.size = Pt(8); fr.font.italic = True; fr.font.color.rgb = GREY_TEXT; fr.font.name = "Calibri"
-
-    buf = io.BytesIO(); doc.save(buf); buf.seek(0)
-    return buf.read()

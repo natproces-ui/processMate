@@ -116,188 +116,72 @@ async def download_corrections_report(session_id: str):
 
 # ─── Génération rapport Word ───────────────────────────────────
 
-BLUE   = RGBColor(0x00, 0x27, 0x6D)
-BLUE_L = RGBColor(0x1A, 0x6B, 0xC4)
-PALE   = RGBColor(0xD9, 0xE8, 0xF7)
-GREY   = RGBColor(0xF5, 0xF5, 0xF5)
-GTXT   = RGBColor(0x40, 0x40, 0x40)
-GREEN  = RGBColor(0x1B, 0x87, 0x3A)
-ORANGE = RGBColor(0xE0, 0x7B, 0x00)
-RED    = RGBColor(0xC0, 0x2B, 0x2B)
-WHITE  = RGBColor(0xFF, 0xFF, 0xFF)
-
-CRIT_COLORS = {"haute": RED, "moyenne": ORANGE, "faible": GREEN}
-STATUS_LABELS = {"pending": "En attente", "treated": "Traité", "ignored": "Ignoré"}
-STATUS_COLORS = {"pending": ORANGE, "treated": GREEN, "ignored": GTXT}
+CRIT_LABELS = {"haute": "Haute", "moyenne": "Moyenne", "faible": "Faible"}
+STATUS_LABELS = {"pending": "À traiter", "treated": "Traitée", "ignored": "Écartée"}
 TYPE_LABELS = {
     "surlignement": "Surlignement",
-    "manuscrit":    "Manuscrit",
+    "manuscrit":    "Note manuscrite",
     "rature":       "Rature",
     "soulignement": "Soulignement",
     "encadrement":  "Encadrement",
-    "diagramme":    "Annotation diagramme",
+    "diagramme":    "Annotation du logigramme",
     "commentaire":  "Commentaire",
 }
 
 
-def _hex(c: RGBColor) -> str:
-    return f"{c[0]:02X}{c[1]:02X}{c[2]:02X}"
-
-def _cell_bg(cell, color: RGBColor):
-    tc = cell._tc; pr = tc.get_or_add_tcPr()
-    for o in pr.findall(qn("w:shd")): pr.remove(o)
-    s = OxmlElement("w:shd")
-    s.set(qn("w:val"), "clear"); s.set(qn("w:color"), "auto")
-    s.set(qn("w:fill"), _hex(color)); pr.append(s)
-
-def _cell_border(cell):
-    tc = cell._tc; pr = tc.get_or_add_tcPr()
-    borders = OxmlElement("w:tcBorders")
-    for side in ("top", "bottom", "left", "right"):
-        el = OxmlElement(f"w:{side}")
-        el.set(qn("w:val"), "single"); el.set(qn("w:sz"), "4")
-        el.set(qn("w:color"), "D0D0D0"); borders.append(el)
-    pr.append(borders)
-
-def _run(para, text, bold=False, italic=False, size=10, color=None, font="Calibri"):
-    r = para.add_run(text)
-    r.font.bold = bold; r.font.italic = italic
-    r.font.size = Pt(size); r.font.name = font
-    if color: r.font.color.rgb = color
-    return r
-
-def _spacing(para, before=0, after=4):
-    pf = para.paragraph_format
-    pf.space_before = Pt(before); pf.space_after = Pt(after)
-
-def _heading1(doc, text):
-    p = doc.add_paragraph()
-    _spacing(p, before=14, after=6)
-    pPr = p._p.get_or_add_pPr()
-    s = OxmlElement("w:shd"); s.set(qn("w:val"), "clear")
-    s.set(qn("w:color"), "auto"); s.set(qn("w:fill"), _hex(BLUE)); pPr.append(s)
-    _run(p, f"  {text}", bold=True, size=12, color=WHITE)
-
-
 def _build_corrections_docx(session: dict) -> bytes:
-    doc = Document()
-    for sec in doc.sections:
-        sec.top_margin = Cm(2.5); sec.bottom_margin = Cm(2.5)
-        sec.left_margin = Cm(3);  sec.right_margin = Cm(2.5)
+    """Rapport de révision, pour le rédacteur qui corrige : les remarques page par page, chacune lisible d'un coup
+    d'œil (texte concerné, ce qui est demandé, correction proposée), puis un récapitulatif."""
+    from processor.word_pro import ProDoc
 
-    remarks = session.get("remarks", [])
-    now_str = datetime.utcnow().strftime("%d/%m/%Y à %H:%M")
+    remarks = sorted(session.get("remarks", []), key=lambda x: (x.get("page") or 1, x.get("id") or ""))
+    title = session.get("document_title") or "Document"
     total = len(remarks)
     treated = sum(1 for r in remarks if r.get("status") == "treated")
-    pending = sum(1 for r in remarks if r.get("status") == "pending")
+    pending = sum(1 for r in remarks if r.get("status", "pending") == "pending")
+    high = sum(1 for r in remarks if r.get("criticite") == "haute")
+    pages = sorted({r.get("page") or 1 for r in remarks})
 
-    # Page de garde
-    cover = doc.add_paragraph()
-    _spacing(cover, before=30, after=8)
-    cover.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    pPr = cover._p.get_or_add_pPr()
-    s = OxmlElement("w:shd"); s.set(qn("w:val"), "clear")
-    s.set(qn("w:color"), "auto"); s.set(qn("w:fill"), _hex(BLUE)); pPr.append(s)
-    _run(cover, "  RAPPORT DE RÉVISION — CORRECTIONS  ", bold=True, size=16, color=WHITE)
+    d = ProDoc(title, "Remarques de révision et corrections proposées", header_label=f"Révision, {title}", part_breaks=False)
+    facts = [("Remarques", str(total)), ("À traiter", str(pending)), ("Traitées", str(treated)),
+             ("Pages annotées", ", ".join(str(p) for p in pages) if pages else "Aucune"),
+             ("Édité le", datetime.utcnow().strftime("%d/%m/%Y"))]
+    if session.get("total_pages_analyzed"):
+        facts.insert(3, ("Pages analysées", str(session["total_pages_analyzed"])))
+    d.cover("Rapport de révision", facts)
+    d.toc()
 
-    t = doc.add_paragraph(session.get("document_title", "Document"))
-    _spacing(t, before=10, after=6); t.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    _run(t, "", bold=True, size=14, color=BLUE)
-    t.runs[0].text = session.get("document_title", "Document")
+    d.h1("1. Synthèse")
+    d.key_figures([(str(total), "remarques"), (str(high), "de criticité haute"), (str(pending), "à traiter"), (str(treated), "traitées")])
+    if session.get("synthese"):
+        d.para(session["synthese"])
 
-    # Stats couverture
-    tbl = doc.add_table(rows=2, cols=3); tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
-    tbl.style = "Table Grid"
-    for j, h in enumerate(["Total remarques", "Traitées", "En attente"]):
-        c = tbl.rows[0].cells[j]; c.text = h
-        _cell_bg(c, BLUE); _cell_border(c)
-        c.paragraphs[0].alignment = WD_ALIGN_PARAGRAPH.CENTER
-        if c.paragraphs[0].runs:
-            c.paragraphs[0].runs[0].font.bold = True
-            c.paragraphs[0].runs[0].font.color.rgb = WHITE
-            c.paragraphs[0].runs[0].font.size = Pt(9)
-    for j, v in enumerate([str(total), str(treated), str(pending)]):
-        c = tbl.rows[1].cells[j]; c.text = v
-        _cell_bg(c, PALE); _cell_border(c)
-        c.paragraphs[0].alignment = WD_ALIGN_PARAGRAPH.CENTER
-        if c.paragraphs[0].runs:
-            c.paragraphs[0].runs[0].font.bold = True
-            c.paragraphs[0].runs[0].font.color.rgb = BLUE
-            c.paragraphs[0].runs[0].font.size = Pt(14)
-
-    gd = doc.add_paragraph(f"\nGénéré le {now_str}")
-    _spacing(gd, before=8); gd.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    if gd.runs: gd.runs[0].font.size = Pt(9); gd.runs[0].font.color.rgb = GTXT
-
-    doc.add_page_break()
-
-    # Synthèse globale
-    _heading1(doc, "1. Synthèse globale")
-    synth = doc.add_paragraph(session.get("synthese") or "Aucune synthèse disponible.")
-    _spacing(synth, before=4, after=8)
-    if synth.runs:
-        synth.runs[0].font.size = Pt(10); synth.runs[0].font.color.rgb = GTXT
-
-    # Tableau des remarques
-    _heading1(doc, "2. Détail des remarques")
-
+    d.h1("2. Remarques page par page")
     if not remarks:
-        p = doc.add_paragraph("Aucune remarque détectée dans ce document.")
-        _spacing(p, before=4)
-        if p.runs: p.runs[0].font.size = Pt(10); p.runs[0].font.color.rgb = GTXT
-    else:
-        tbl2 = doc.add_table(rows=1, cols=6)
-        tbl2.alignment = WD_TABLE_ALIGNMENT.CENTER
-        tbl2.style = "Table Grid"
-        widths = [Inches(0.3), Inches(0.5), Inches(1.0), Inches(1.5), Inches(2.2), Inches(1.2)]
-        hdrs = ["#", "Page", "Type", "Texte concerné", "Suggestion de correction", "Statut"]
-        for j, (h, w) in enumerate(zip(hdrs, widths)):
-            c = tbl2.rows[0].cells[j]
-            c.width = w; c.text = h
-            _cell_bg(c, BLUE); _cell_border(c)
-            c.paragraphs[0].alignment = WD_ALIGN_PARAGRAPH.CENTER
-            if c.paragraphs[0].runs:
-                c.paragraphs[0].runs[0].font.bold = True
-                c.paragraphs[0].runs[0].font.color.rgb = WHITE
-                c.paragraphs[0].runs[0].font.size = Pt(8)
+        d.para("Aucune remarque relevée dans ce document.")
+    n = 0
+    for page in pages:
+        d.h2(f"Page {page}")
+        for r in (x for x in remarks if (x.get("page") or 1) == page):
+            n += 1
+            kind = TYPE_LABELS.get(r.get("type", ""), r.get("type", "") or "Remarque")
+            d.h3(f"{n}. {kind}" + (f", {r['zone']}" if r.get("zone") else ""))
+            d.fields([
+                ("Texte concerné", r.get("texte_concerne") or ""),
+                ("Ce qui est demandé", r.get("interpretation") or ""),
+                ("Correction proposée", r.get("suggestion") or ""),
+                ("Criticité", CRIT_LABELS.get(r.get("criticite", ""), r.get("criticite", ""))),
+                ("Statut", STATUS_LABELS.get(r.get("status", "pending"), r.get("status", ""))),
+            ], label_cm=3.8)
 
-        for idx, r in enumerate(sorted(remarks, key=lambda x: x.get("page", 1)), 1):
-            row = tbl2.add_row()
-            status = r.get("status", "pending")
-            crit = r.get("criticite", "moyenne")
-            bg = GREY if idx % 2 == 0 else WHITE
-            vals = [
-                str(idx),
-                str(r.get("page", "")),
-                TYPE_LABELS.get(r.get("type", ""), r.get("type", "")),
-                r.get("texte_concerne") or r.get("zone") or "—",
-                r.get("suggestion") or "—",
-                STATUS_LABELS.get(status, status),
-            ]
-            for j, (val, w) in enumerate(zip(vals, widths)):
-                c = row.cells[j]
-                c.width = w; c.text = val
-                _cell_bg(c, bg); _cell_border(c)
-                c.paragraphs[0].alignment = WD_ALIGN_PARAGRAPH.LEFT if j > 2 else WD_ALIGN_PARAGRAPH.CENTER
-                if c.paragraphs[0].runs:
-                    rn = c.paragraphs[0].runs[0]
-                    rn.font.size = Pt(8); rn.font.name = "Calibri"
-                    if j == 0:
-                        rn.font.color.rgb = CRIT_COLORS.get(crit, ORANGE)
-                        rn.font.bold = True
-                    elif j == 5:
-                        rn.font.color.rgb = STATUS_COLORS.get(status, GTXT)
-                        rn.font.bold = True
-                    else:
-                        rn.font.color.rgb = GTXT
-
-    # Pied de page
-    footer = doc.add_paragraph()
-    _spacing(footer, before=20)
-    footer.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    _run(footer, f"Document généré par ProcessMate · {now_str}", italic=True, size=8, color=GTXT)
-
-    buf = io.BytesIO()
-    doc.save(buf)
-    buf.seek(0)
-    return buf.read()
+    if remarks:
+        d.h1("3. Récapitulatif")
+        order = {"haute": 0, "moyenne": 1, "faible": 2}
+        d.table(["N°", "Page", "Remarque", "Criticité", "Statut"],
+                [[i, r.get("page") or 1,
+                  TYPE_LABELS.get(r.get("type", ""), r.get("type", "")) + (f"\n{r['zone']}" if r.get("zone") else ""),
+                  CRIT_LABELS.get(r.get("criticite", ""), r.get("criticite", "")),
+                  STATUS_LABELS.get(r.get("status", "pending"), r.get("status", ""))]
+                 for i, r in sorted(enumerate(remarks, 1), key=lambda ir: (order.get(ir[1].get("criticite"), 1), ir[0]))],
+                [1.2, 1.4, 9, 2.4, 3], num_cols=(0, 1), size=9)
+    return d.bytes()

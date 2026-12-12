@@ -132,11 +132,12 @@ def _keep_next(paragraph):
 class ProDoc:
     """Un livrable Word : ProDoc(titre, sous_titre).cover(...) puis sections, tableaux, figures ; .bytes()."""
 
-    def __init__(self, title: str, subtitle: str = "", header_label: str = ""):
+    def __init__(self, title: str, subtitle: str = "", header_label: str = "", part_breaks: bool = True):
         self.title, self.subtitle = title, subtitle
         self.doc = Document()
         self._figures = 0
         self._started = False   # la première partie suit le sommaire ; les suivantes commencent une page
+        self._part_breaks = part_breaks  # rapports courts : les parties s'enchaînent
         self._styles()
         sec = self.doc.sections[0]
         sec.page_width, sec.page_height = Cm(21), Cm(29.7)
@@ -217,7 +218,9 @@ class ProDoc:
     def h1(self, text: str):
         """Titre de partie : commence une page, filet pétrole dessous."""
         p = self.doc.add_paragraph(text, style="Heading 1"); _para_border_bottom(p, PETROLE, 8)
-        p.paragraph_format.page_break_before = self._started
+        p.paragraph_format.page_break_before = self._started and self._part_breaks
+        if not self._part_breaks and self._started:
+            p.paragraph_format.space_before = Pt(22)
         self._started = True
         return p
 
@@ -264,6 +267,41 @@ class ProDoc:
                 p2.paragraph_format.left_indent = Cm(0.3)
             r = p2.add_run(label); r.font.size = Pt(9); r.font.color.rgb = rgb(GRIS)
         self.doc.add_paragraph().paragraph_format.space_after = Pt(6)
+
+    def progress(self, pct: int, label: str = ""):
+        """Barre d'avancement : part faite en pétrole, reste en gris clair, valeur à droite."""
+        pct = max(0, min(100, int(pct or 0)))
+        t = self.doc.add_table(rows=1, cols=3); t.alignment = WD_TABLE_ALIGNMENT.LEFT; t.autofit = False
+        _borders(t, "FFFFFF", outer=False); _cell_margins(t, 0, 0, 0, 0)
+        done, rest = max(pct, 1) * 0.13, max(100 - pct, 1) * 0.13
+        for c, w, fill in ((t.rows[0].cells[0], done, PETROLE), (t.rows[0].cells[1], rest, "E3E6E8"), (t.rows[0].cells[2], 3.6, None)):
+            c.width = Cm(w)
+            if fill:
+                _shade(c, fill)
+            c.text = ""; c.paragraphs[0].paragraph_format.space_after = Pt(0)
+        r = t.rows[0].cells[2].paragraphs[0]; r.paragraph_format.left_indent = Cm(0.3)
+        rr = r.add_run(f"{pct} %" + (f"  {label}" if label else "")); rr.font.size = Pt(10); rr.font.bold = True
+        trPr = t.rows[0]._tr.get_or_add_trPr(); h = OxmlElement("w:trHeight"); h.set(qn("w:val"), "300"); h.set(qn("w:hRule"), "exact"); trPr.append(h)
+        self.doc.add_paragraph().paragraph_format.space_after = Pt(4)
+
+    def fields(self, pairs: Sequence[tuple[str, str]], label_cm: float = 4):
+        """Fiche libellé / valeur (une remarque, une opération) : libellés en gris foncé, valeurs en noir, filets fins."""
+        pairs = [(k, v) for k, v in pairs if v]
+        if not pairs:
+            return None
+        t = self.doc.add_table(rows=0, cols=2); t.alignment = WD_TABLE_ALIGNMENT.LEFT
+        _borders(t, LIGNE, outer=False); _cell_margins(t, 50, 50, 0, 120)
+        for i, (k, v) in enumerate(pairs):
+            row = t.add_row(); _cant_split(row); c = row.cells
+            c[0].width, c[1].width = Cm(label_cm), Cm(17 - label_cm)
+            c[0].text = ""; r = c[0].paragraphs[0].add_run(k); r.font.size = Pt(9); r.font.color.rgb = rgb(GRIS)
+            c[1].text = ""; r = c[1].paragraphs[0].add_run(str(v)); r.font.size = Pt(10)
+            for cc in c:
+                cc.paragraphs[0].paragraph_format.space_after = Pt(0)
+                if i < len(pairs) - 1:
+                    cc.paragraphs[0].paragraph_format.keep_with_next = True
+        self.doc.add_paragraph().paragraph_format.space_after = Pt(2)
+        return t
 
     def table(self, headers: Sequence[str], rows: Sequence[Sequence], widths_cm: Sequence[float], num_cols: Sequence[int] = (),
               bold_first: bool = False, size: float = 9):
