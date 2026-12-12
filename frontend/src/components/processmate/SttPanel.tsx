@@ -2020,16 +2020,17 @@ export default function SttPanel({ workflowId, onBack, currentActorId, fromClini
                                 <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
                                     <button onClick={() => setGuideOpen(!guideOpen)} className="w-full px-4 py-2.5 flex items-center justify-between hover:bg-slate-50 transition-colors">
                                         <div className="flex items-center gap-2 text-xs text-slate-500 font-medium">
-                                            <Info className="w-3.5 h-3.5 text-blue-400" />Légende des types BPMN
+                                            <Info className="w-3.5 h-3.5 text-neutral-400" />Légende des types d’étape
                                         </div>
                                         {guideOpen ? <ChevronUp className="w-3.5 h-3.5 text-slate-400" /> : <ChevronDown className="w-3.5 h-3.5 text-slate-400" />}
                                     </button>
                                     {guideOpen && (
                                         <div className="px-4 pb-3 border-t border-slate-100">
                                             <ul className="text-xs text-slate-600 space-y-1 mt-2.5">
-                                                <li><strong>StartEvent / EndEvent</strong> : début et fin du processus</li>
-                                                <li><strong>Task</strong> : action réalisée par un acteur</li>
-                                                <li><strong>ExclusiveGateway</strong> : décision (oui ou non)</li>
+                                                <li><strong>Début, Fin</strong> : début et fin du processus</li>
+                                                <li><strong>Tâche</strong> : action réalisée par un acteur</li>
+                                                <li><strong>Décision</strong> : une question, une seule sortie suivie (oui ou non)</li>
+                                                <li><strong>Branches parallèles</strong> : toutes les sorties sont suivies en même temps</li>
                                                 <li><strong>Acteur</strong> : définit les couloirs du logigramme</li>
                                             </ul>
                                         </div>

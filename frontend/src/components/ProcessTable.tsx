@@ -10,6 +10,18 @@ import ToolDetailPanel from '@/components/orchestration/ToolDetailPanel';
 import { Settings2 } from 'lucide-react';
 import { ScreenHoverTarget } from '@/components/orchestration/ScreenHover';
 
+/** Types d'étape : la valeur reste celle du logigramme (BPMN), le libellé est en français */
+export const BPMN_TYPES: [string, string][] = [
+    ['StartEvent', 'Début'],
+    ['Task', 'Tâche'],
+    ['ExclusiveGateway', 'Décision'],
+    ['ParallelGateway', 'Branches parallèles'],
+    ['InclusiveGateway', 'Décision multiple'],
+    ['EndEvent', 'Fin'],
+];
+/** Colonnes figées à gauche (poignée, n°, étape) : visibles quand le tableau défile vers la droite */
+const STICKY = 'sticky z-[1]';
+
 interface TableProps {
     data: Table1Row[];
     enrichments: Map<string, TaskEnrichment>;
@@ -263,9 +275,9 @@ export default function Table({
     return (
         <>
             {/* TABLE 1 */}
-            <div className="overflow-hidden rounded-xl border border-neutral-200 bg-white">
+            <div className="overflow-hidden rounded-xl border-b border-r border-neutral-200 last:border-r-0 bg-white">
                 <div className="overflow-x-auto">
-                    <table className="min-w-full border-collapse text-sm">
+                    <table className="min-w-full border-separate border-spacing-0 text-sm [&_tbody_tr:last-child>td]:border-b-0">
                         {hideTitle ? (
                             <caption className="sr-only">{processTitle}</caption>
                         ) : (
@@ -281,19 +293,19 @@ export default function Table({
                         )}
                         <thead className="bg-neutral-50 text-xs text-neutral-700">
                             <tr>
-                                {!readOnly && <th className="border border-neutral-200 px-2 py-2 w-8" title="Glisser pour réordonner — les IDs se mettent à jour" />}
-                                <th className="border border-neutral-200 px-3 py-2 text-left font-semibold">ID</th>
-                                <th className="border border-neutral-200 px-3 py-2 text-left font-semibold">Étape</th>
-                                <th className="border border-neutral-200 px-3 py-2 text-left font-semibold">Type BPMN</th>
-                                <th className="border border-neutral-200 px-3 py-2 text-left font-semibold">Département</th>
-                                <th className="border border-neutral-200 px-3 py-2 text-left font-semibold">Acteur</th>
-                                <th className="border border-neutral-200 px-3 py-2 text-left font-semibold">Condition</th>
-                                <th className="border border-neutral-200 px-3 py-2 text-left font-semibold">
+                                {!readOnly && <th className={`${STICKY} left-0 w-8 min-w-[2rem] max-w-[2rem] border-b border-r border-neutral-200 last:border-r-0 bg-neutral-50 px-2 py-2`} title="Glisser pour réordonner : les numéros se mettent à jour" />}
+                                <th className={`${STICKY} ${readOnly ? 'left-0' : 'left-8'} w-12 min-w-[3rem] max-w-[3rem] border-b border-r border-neutral-200 last:border-r-0 bg-neutral-50 px-2 py-2 text-left font-semibold`}>N°</th>
+                                <th className={`${STICKY} ${readOnly ? 'left-12' : 'left-20'} border-b border-r border-neutral-200 last:border-r-0 bg-neutral-50 px-3 py-2 text-left font-semibold shadow-[1px_0_0_#e5e5e5]`}>Étape</th>
+                                <th className="border-b border-r border-neutral-200 last:border-r-0 px-3 py-2 text-left font-semibold">Type</th>
+                                <th className="border-b border-r border-neutral-200 last:border-r-0 px-3 py-2 text-left font-semibold">Département</th>
+                                <th className="border-b border-r border-neutral-200 last:border-r-0 px-3 py-2 text-left font-semibold">Acteur</th>
+                                <th className="border-b border-r border-neutral-200 last:border-r-0 px-3 py-2 text-left font-semibold">Condition</th>
+                                <th className="border-b border-r border-neutral-200 last:border-r-0 px-3 py-2 text-left font-semibold">
                                     Sorties
-                                    <span className="block text-[11px] font-normal text-neutral-500">id:label, id:label</span>
+                                    <span className="block text-[11px] font-normal text-neutral-500">n° suivant, ou n°:libellé</span>
                                 </th>
-                                <th className="border border-neutral-200 px-3 py-2 text-left font-semibold">Applicatif</th>
-                                {!readOnly && <th className="border border-neutral-200 px-3 py-2 text-left font-semibold">Actions</th>}
+                                <th className="border-b border-r border-neutral-200 last:border-r-0 px-3 py-2 text-left font-semibold">Applicatif</th>
+                                {!readOnly && <th className="border-b border-r border-neutral-200 last:border-r-0 px-3 py-2 text-left font-semibold">Actions</th>}
                             </tr>
                         </thead>
                         <tbody>
@@ -304,7 +316,7 @@ export default function Table({
                                             <FileText className="w-12 h-12 text-neutral-300" />
                                             <p className="text-lg font-semibold">Tableau vide</p>
                                             <p className="text-sm">
-                                                Uploadez une image, enregistrez vocalement ou ajoutez manuellement des lignes
+                                                Ajoutez une étape, ou demandez les étapes au chat.
                                             </p>
                                         </div>
                                     </td>
@@ -338,19 +350,19 @@ export default function Table({
                                         >
                                             {/* Handle drag */}
                                             {!readOnly && (
-                                                <td className="border border-neutral-200 px-2 py-1 text-center cursor-grab active:cursor-grabbing select-none">
+                                                <td className={`${STICKY} left-0 w-8 min-w-[2rem] max-w-[2rem] border-b border-r border-neutral-200 last:border-r-0 bg-white px-2 py-1 text-center cursor-grab active:cursor-grabbing select-none`}>
                                                     <GripVertical className="mx-auto h-4 w-4 text-neutral-400" />
                                                 </td>
                                             )}
 
                                             {/* ID */}
-                                            <td className="border border-neutral-200 px-2 py-1 text-center font-mono text-xs bg-neutral-50 text-neutral-600 select-none">
+                                            <td className={`${STICKY} ${readOnly ? 'left-0' : 'left-8'} w-12 min-w-[3rem] max-w-[3rem] border-b border-r border-neutral-200 last:border-r-0 px-2 py-1 text-center font-mono text-xs bg-neutral-50 text-neutral-600 select-none`}>
                                                 {row.id}
                                                 {isAiChanged && <span className="ml-1 rounded-full bg-petrole px-1 text-[9px] font-bold text-white align-top">IA</span>}
                                             </td>
 
                                             {/* ÉTAPE */}
-                                            <td className="border border-neutral-200 p-1 min-w-[18rem]">
+                                            <td className={`${STICKY} ${readOnly ? 'left-12' : 'left-20'} min-w-[15rem] border-b border-r border-neutral-200 last:border-r-0 bg-white p-1 shadow-[1px_0_0_#e5e5e5]`}>
                                                 <input
                                                     type="text"
                                                     value={row.étape}
@@ -361,24 +373,19 @@ export default function Table({
                                             </td>
 
                                             {/* TYPE BPMN */}
-                                            <td className="border border-neutral-200 p-1 min-w-[10.5rem]">
-                                                <select
+                                            <td className="border-b border-r border-neutral-200 last:border-r-0 p-1 min-w-[9.5rem]">
+                                                {readOnly ? <span className="block px-2 py-1">{BPMN_TYPES.find(([v]) => v === row.typeBpmn)?.[1] ?? row.typeBpmn}</span> : <select
                                                     value={row.typeBpmn}
                                                     onChange={e => handleChange(i, 'typeBpmn', e.target.value)}
                                                     disabled={readOnly}
                                                     className="w-full rounded border border-transparent bg-transparent px-2 py-1 hover:border-neutral-300 focus:border-petrole focus:bg-white focus:outline-none read-only:hover:border-transparent read-only:focus:border-transparent disabled:hover:border-transparent"
                                                 >
-                                                    <option value="StartEvent">StartEvent</option>
-                                                    <option value="EndEvent">EndEvent</option>
-                                                    <option value="Task">Task</option>
-                                                    <option value="ExclusiveGateway">ExclusiveGateway</option>
-                                                    <option value="ParallelGateway">ParallelGateway</option>
-                                                    <option value="InclusiveGateway">InclusiveGateway</option>
-                                                </select>
+                                                    {BPMN_TYPES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                                                </select>}
                                             </td>
 
                                             {/* DÉPARTEMENT */}
-                                            <td className="border border-neutral-200 p-1 min-w-[8rem]">
+                                            <td className="border-b border-r border-neutral-200 last:border-r-0 p-1 min-w-[8rem]">
                                                 <input
                                                     type="text"
                                                     value={row.département}
@@ -389,7 +396,7 @@ export default function Table({
                                             </td>
 
                                             {/* ACTEUR */}
-                                            <td className="border border-neutral-200 p-1 min-w-[11rem]">
+                                            <td className="border-b border-r border-neutral-200 last:border-r-0 p-1 min-w-[9rem]">
                                                 <input
                                                     type="text"
                                                     value={row.acteur}
@@ -400,7 +407,7 @@ export default function Table({
                                             </td>
 
                                             {/* CONDITION */}
-                                            <td className="border border-neutral-200 p-1 min-w-[9rem]">
+                                            <td className="border-b border-r border-neutral-200 last:border-r-0 p-1 min-w-[8rem]">
                                                 <input
                                                     type="text"
                                                     value={row.condition}
@@ -413,7 +420,7 @@ export default function Table({
                                             </td>
 
                                             {/* SORTIES */}
-                                            <td className="border border-neutral-200 p-1 min-w-[140px]">
+                                            <td className="border-b border-r border-neutral-200 last:border-r-0 p-1 min-w-[140px]">
                                                 <input
                                                     type="text"
                                                     value={outputsToString(row.outputs)}
@@ -433,7 +440,7 @@ export default function Table({
                                             {/* OUTIL — picker chercher-ou-créer sur le référentiel,
                                                 voir referentiel-outils.md. outil reste un string ici :
                                                 le picker garantit juste qu'il vient du référentiel. */}
-                                            <td className="border border-neutral-200 p-1">
+                                            <td className="border-b border-r border-neutral-200 last:border-r-0 p-1">
                                                 <div className="flex items-center gap-1">
                                                     <div className="flex-1 min-w-0">
                                                         {readOnly
@@ -451,7 +458,7 @@ export default function Table({
                                             </td>
 
                                             {/* ACTIONS */}
-                                            {!readOnly && <td className="border border-neutral-200 p-1 text-center">
+                                            {!readOnly && <td className="border-b border-r border-neutral-200 last:border-r-0 p-1 text-center">
                                                 <div className="flex items-center justify-center gap-2">
                                                     <button
                                                         onClick={() => openEnrichmentModal(row.id, row.étape)}
