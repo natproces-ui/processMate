@@ -235,13 +235,16 @@ class ProDoc:
         p.paragraph_format.space_after = Pt(10); _para_border_bottom(p, PETROLE, 8)
         p = self.doc.add_paragraph()
         _field(p, 'TOC \\o "1-2" \\h \\z \\u', "Le sommaire se calcule à l’ouverture du document.")
-        self.page_break()
+        # pas de paragraphe de saut : un sommaire qui remplit sa page le repousserait et laisserait une page
+        # blanche ; la première partie commence sa propre page
+        self._break_next = True
 
     # texte
     def h1(self, text: str):
         """Titre de partie : commence une page, filet pétrole dessous."""
         p = self.doc.add_paragraph(text, style="Heading 1"); _para_border_bottom(p, PETROLE, 8)
-        p.paragraph_format.page_break_before = self._started and self._part_breaks
+        p.paragraph_format.page_break_before = (self._started and self._part_breaks) or getattr(self, "_break_next", False)
+        self._break_next = False
         if not self._part_breaks and self._started:
             p.paragraph_format.space_before = Pt(22)
         self._started = True

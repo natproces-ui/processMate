@@ -204,3 +204,108 @@ def build_sfd_context(
         lines.append("")
 
     return "\n".join(lines)
+
+
+# ─── PÉRIMÈTRE « APPLICATIF » ────────────────────────────────────────────────
+
+def _step_label(step: Dict[str, Any]) -> str:
+    return str(step.get("étape") or step.get("etape") or step.get("id") or "")
+
+
+def build_tool_context(tool_detail: Dict[str, Any], procedures: List[Dict[str, Any]]) -> str:
+    """Contexte d'une spécification par applicatif : sa fiche (identité, écrans, codes, règles, données) puis,
+    procédure par procédure, les étapes réalisées avec lui et les applicatifs juste avant et juste après.
+
+    tool_detail : réponse de GET /api/tools/{id} (tool, screens avec fields, codes, business_rules, data_entities)
+    procedures  : lignes workflows (title, workflow_json, enrichments_json, procedure_metadata_json) qui l'utilisent
+    """
+    from manager.tool_references import mentions, norm
+
+    tool = tool_detail.get("tool") or {}
+    name = tool.get("name") or "Applicatif"
+    olds = {norm(name)}
+    screens = tool_detail.get("screens") or []
+    screen_names = {str(s.get("id")): s.get("name") or "" for s in screens}
+
+    lines: List[str] = ["━━━ APPLICATIF SPÉCIFIÉ ━━━", f"Nom : {name}"]
+    for label, key in (("Rôle", "description"), ("Éditeur", "vendor"), ("Responsable métier", "business_owner"),
+                       ("Responsable IT", "it_owner"), ("Cycle de vie", "lifecycle"), ("Criticité", "criticality")):
+        if tool.get(key):
+            lines.append(f"{label} : {tool[key]}")
+    lines.append(f"Procédures qui l'utilisent : {len(procedures)}")
+    lines.append("")
+
+    if screens:
+        lines.append(f"── Écrans connus ({len(screens)}) ──")
+        for s in screens:
+            lines.append(f"- {s.get('name')}" + (f" : {s['description']}" if s.get("description") else ""))
+            for f in s.get("fields") or []:
+                bits = [f.get("field_type") or "", "obligatoire" if f.get("required") else "",
+                        f"ex. {f['example_value']}" if f.get("example_value") else ""]
+                extra = ", ".join(b for b in bits if b)
+                lines.append(f"    · champ {f.get('field_name') or f.get('name')}" + (f" ({extra})" if extra else ""))
+        lines.append("")
+    for title, key, kind, label in (("Codes et paramètres", "codes", "code_type", "code"),
+                                    ("Règles propres à l'applicatif", "business_rules", "rule_type", "rule"),
+                                    ("Données manipulées", "data_entities", "nature", "name")):
+        items = tool_detail.get(key) or []
+        if items:
+            lines.append(f"── {title} ({len(items)}) ──")
+            for it in items:
+                lines.append(f"- [{it.get(kind) or ''}] {it.get(label)}" + (f" : {it['description']}" if it.get("description") else ""))
+            lines.append("")
+
+    for idx, proc in enumerate(procedures, start=1):
+        meta = proc.get("procedure_metadata_json") or {}
+        workflow = [s for s in (proc.get("workflow_json") or []) if isinstance(s, dict)]
+        enrichments = proc.get("enrichments_json") or {}
+        by_id = {str(s.get("id")): s for s in workflow}
+        preds: Dict[str, List[Dict[str, Any]]] = {}
+        for s in workflow:
+            for o in s.get("outputs") or []:
+                if isinstance(o, dict) and o.get("targetId"):
+                    preds.setdefault(str(o["targetId"]), []).append(s)
+
+        titre = meta.get("nom") or proc.get("title") or f"Procédure {idx}"
+        lines.append(f"━━━ PROCÉDURE « {titre} »" + (f" (réf. {meta['ref']})" if meta.get("ref") else "") + " ━━━")
+        if meta.get("objet"):
+            lines.append(f"Objet : {meta['objet']}")
+        rg = meta.get("regles_gestion") or []
+        if isinstance(rg, str):
+            rg = [r.strip() for r in rg.split("\n") if r.strip()]
+        citing = [r if isinstance(r, str) else r.get("description", str(r)) for r in rg]
+        citing = [r for r in citing if norm(name) in norm(r)]
+        if citing:
+            lines.append("Règles de gestion de la procédure qui citent l'applicatif :")
+            lines += [f"  - {r}" for r in citing]
+
+        lines.append(f"Étapes réalisées avec {name} :")
+        for s in workflow:
+            if not mentions(s.get("outil"), olds):
+                continue
+            sid = str(s.get("id"))
+            e = enrichments.get(sid) or {}
+            who = s.get("acteur") or ""
+            if s.get("département") and norm(s["département"]) not in norm(who):
+                who = f"{who} ({s['département']})" if who else s["département"]
+            lines.append(f"  {sid}. {_step_label(s)} [acteur : {who or 'non précisé'}]")
+            if s.get("outil") and norm(s["outil"]) != norm(name):
+                lines.append(f"      Applicatifs de l'étape : {s['outil']}")
+            if s.get("condition"):
+                lines.append(f"      Condition : {s['condition']}")
+            for k, lab in (("descriptif", "Description"), ("declencheur", "Déclencheur"), ("duree_estimee", "Durée"),
+                           ("frequence", "Fréquence"), ("kpi", "Indicateur")):
+                if e.get(k):
+                    lines.append(f"      {lab} : {e[k]}")
+            ecr = [screen_names.get(str(i)) for i in (e.get("ecrans") or []) if screen_names.get(str(i))]
+            if ecr:
+                lines.append(f"      Écrans utilisés : {', '.join(ecr)}")
+            before = [p for p in preds.get(sid, []) if not mentions(p.get("outil"), olds)]
+            after = [by_id[str(o['targetId'])] for o in s.get("outputs") or []
+                     if isinstance(o, dict) and str(o.get("targetId")) in by_id and not mentions(by_id[str(o['targetId'])].get("outil"), olds)]
+            for lab, group in (("Juste avant", before), ("Juste après", after)):
+                for p in group:
+                    lines.append(f"      {lab} : {p.get('id')}. {_step_label(p)}" + (f" (dans {p['outil']})" if p.get("outil") else " (sans applicatif)"))
+        lines.append("")
+
+    return "\n".join(lines)

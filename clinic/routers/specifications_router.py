@@ -23,9 +23,11 @@ from pydantic import BaseModel
 
 from database.supabase_client import get_supabase
 from sfd.generation import generate_sfd, chat_with_sfd
-from sfd.data_transformer import build_sfd_context
+from sfd.data_transformer import build_sfd_context, build_tool_context
 from sfd.html_renderer import render_html
-from sfd.word_renderer import render_docx
+from sfd.word_renderer import render_docx  # noqa: F401 (ancien rendu à thèmes)
+from sfd.word_pro_renderer import render_docx_pro
+from urllib.parse import quote
 from sfd.themes import list_themes
 from sfd.schema import SFDDocument
 
@@ -40,7 +42,7 @@ router = APIRouter(
 # ─── MODÈLES ──────────────────────────────────────────────────────────────────
 
 class GenerateRequest(BaseModel):
-    scope_type: str                         # 'theme' | 'category' | 'subcategory' | 'procedures'
+    scope_type: str                         # 'theme' | 'category' | 'subcategory' | 'procedures' | 'applicatif'
     scope_id: Optional[str] = None         # UUID taxonomy (requis sauf pour scope_type='procedures')
     procedure_ids: Optional[List[str]] = None  # requis si scope_type='procedures'
     title: Optional[str] = ""
@@ -86,6 +88,25 @@ def _resolve_procedures(db, scope_type: str, scope_id: Optional[str], procedure_
 
     res = db.table("workflows").select(select_cols).in_("taxonomy_id", descendant_ids).execute()
     return res.data or []
+
+
+def _resolve_tool_scope(tool_id: Optional[str]):
+    """Périmètre « applicatif » : sa fiche et les procédures (dernière version) dont des étapes l'utilisent.
+    AS IS d'abord ; la version TO BE n'est prise que si l'AS IS ne l'utilise pas."""
+    if not tool_id:
+        raise HTTPException(400, "scope_id (l'applicatif) requis pour scope_type='applicatif'")
+    from routers.tools_router import get_tool
+    from routers.orchestration_router import _get_latest_workflows
+    from manager.tool_references import steps_using
+    detail = get_tool(tool_id)
+    name = detail["tool"]["name"]
+    procedures = []
+    for wf in _get_latest_workflows():
+        for w in (wf, wf.get("_tobe")):
+            if w and steps_using(w.get("workflow_json"), name):
+                procedures.append(w)
+                break
+    return detail, procedures
 
 
 def _resolve_scope_name(db, scope_type: str, scope_id: Optional[str]) -> str:
@@ -244,12 +265,18 @@ async def generate_specification(
     urls_list:     List[str]           = json.loads(source_urls)   if source_urls   else []
 
     # 1. Résoudre scope → procédures
-    procedures = _resolve_procedures(db, scope_type, scope_id, proc_ids_list)
-    if not procedures:
-        raise HTTPException(404, "Aucune procédure trouvée pour ce scope")
-
-    scope_name = _resolve_scope_name(db, scope_type, scope_id)
-    title      = title or scope_name
+    tool_detail = None
+    if scope_type == "applicatif":
+        tool_detail, procedures = _resolve_tool_scope(scope_id)
+        if not procedures:
+            raise HTTPException(404, "Aucune procédure n'utilise cet applicatif")
+        scope_name = tool_detail["tool"]["name"]
+    else:
+        procedures = _resolve_procedures(db, scope_type, scope_id, proc_ids_list)
+        if not procedures:
+            raise HTTPException(404, "Aucune procédure trouvée pour ce scope")
+        scope_name = _resolve_scope_name(db, scope_type, scope_id)
+    title      = title or (f"Spécification fonctionnelle de {scope_name}" if scope_type == "applicatif" else scope_name)
 
     logger.info(
         f"[specs/generate] scope={scope_type} name={scope_name} procs={len(procedures)} "
@@ -261,12 +288,17 @@ async def generate_specification(
     additional_sources, image_parts = await _process_sources(source_files, urls_list)
 
     # 3. Transformer procédures → contexte textuel
-    context = build_sfd_context(
-        procedures         = procedures,
-        scope_type         = scope_type,
-        scope_name         = scope_name,
-        additional_sources = additional_sources,
-    )
+    if tool_detail is not None:
+        context = build_tool_context(tool_detail, procedures)
+        if additional_sources and additional_sources.strip():
+            context += "\n━━━ SOURCES COMPLÉMENTAIRES ━━━\n" + additional_sources.strip() + "\n"
+    else:
+        context = build_sfd_context(
+            procedures         = procedures,
+            scope_type         = scope_type,
+            scope_name         = scope_name,
+            additional_sources = additional_sources,
+        )
 
     # 4. Générer le SFD via Gemini
     try:
@@ -301,7 +333,16 @@ async def generate_specification(
         "updated_at":    now,
     }
 
-    res = db.table("specifications").insert(row).execute()
+    try:
+        res = db.table("specifications").insert(row).execute()
+    except Exception as exc:
+        # base pas encore à jour (contrainte sur scope_type sans « applicatif ») : on garde la spécification
+        # sous le type « procedures », le nom de l'applicatif reste dans scope_name
+        if scope_type != "applicatif" or "scope_type" not in str(exc):
+            raise
+        logger.warning("[specs/generate] scope_type 'applicatif' refusé par la base (clinic/database/specifications_applicatif.sql)")
+        row = {**row, "scope_type": "procedures", "scope_id": None, "scope_name": f"Applicatif {scope_name}"}
+        res = db.table("specifications").insert(row).execute()
     if not res.data:
         raise HTTPException(500, "Échec de la sauvegarde")
 
@@ -346,22 +387,29 @@ async def preview_specification(spec_id: str):
 async def export_specification(spec_id: str):
     """Génère et retourne le document Word (.docx) de la spécification."""
     db = get_supabase()
-    res = db.table("specifications").select("sfd_json, style, title").eq("id", spec_id).execute()
+    res = db.table("specifications").select("sfd_json, style, title, status, scope_type, scope_name, procedure_ids").eq("id", spec_id).execute()
     if not res.data:
         raise HTTPException(404, "Spécification introuvable")
 
     row   = res.data[0]
-    style = row.get("style", "corporate_blue")
-    title = row.get("title", "specification")
+    title = row.get("title") or "specification"
 
     try:
-        sfd   = SFDDocument(**row["sfd_json"])
-        docx  = render_docx(sfd, style=style)
-        fname = title.replace(" ", "_").replace("/", "-")[:60]
+        sfd = SFDDocument(**row["sfd_json"])
+        sfd.meta.statut = row.get("status") or sfd.meta.statut
+        n = len(row.get("procedure_ids") or [])
+        scope = row.get("scope_name") or ""
+        if row.get("scope_type") == "applicatif":
+            scope = f"Applicatif {scope}"
+        label = ", ".join(x for x in (scope, f"{n} procédure{'s' if n > 1 else ''}" if n else "") if x)
+        # même charte que les autres livrables (le style choisi reste celui de l'aperçu à l'écran)
+        docx  = render_docx_pro(sfd, label)
+        fname = title.replace("/", "-")[:80]
+        ascii_name = fname.encode("ascii", "ignore").decode().strip() or "specification"
         return Response(
             content     = docx,
             media_type  = "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-            headers     = {"Content-Disposition": f'attachment; filename="{fname}.docx"'},
+            headers     = {"Content-Disposition": f"attachment; filename=\"{ascii_name}.docx\"; filename*=UTF-8''{quote(fname)}.docx"},
         )
     except Exception as exc:
         logger.exception(f"[specs/export] Erreur rendu Word : {exc}")

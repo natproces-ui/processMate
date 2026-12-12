@@ -25,7 +25,7 @@ async function fetchJSON<T>(path: string, init?: RequestInit): Promise<T> {
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
-export type ScopeType = 'theme' | 'category' | 'subcategory' | 'procedures';
+export type ScopeType = 'theme' | 'category' | 'subcategory' | 'procedures' | 'applicatif';
 export type SpecStatus = 'draft' | 'validated' | 'archived';
 
 export interface SpecificationSummary {
@@ -116,7 +116,8 @@ export const specificationsApi = {
     for (const f of body.source_files ?? []) fd.append('source_files', f);
 
     const controller = new AbortController();
-    const tid = setTimeout(() => controller.abort(), 120_000);
+    // un applicatif cité par une soixantaine de procédures demande plusieurs minutes
+    const tid = setTimeout(() => controller.abort(), 600_000);
     return fetch(`${BASE}${API}/generate`, { method: 'POST', body: fd, signal: controller.signal })
       .then(async res => {
         clearTimeout(tid);

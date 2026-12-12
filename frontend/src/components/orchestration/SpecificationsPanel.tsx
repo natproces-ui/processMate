@@ -20,6 +20,7 @@ import {
 import { taxonomyApi, type TaxonomyFlat } from '@/lib/taxonomyApi';
 import { useProceduresStore } from '@/store/proceduresStore';
 import TaxonomyProcedureSelector from '@/components/orchestration/TaxonomyProcedureSelector';
+import { toolsApi, type Tool } from '@/lib/toolsApi';
 
 // ─── UTILITAIRES ──────────────────────────────────────────────────────────────
 
@@ -28,6 +29,7 @@ const SCOPE_LABELS: Record<ScopeType, string> = {
   category: 'Catégorie',
   subcategory: 'Sous-catégorie',
   procedures: 'Procédures',
+  applicatif: 'Applicatif',
 };
 
 const STATUS_STYLES: Record<SpecStatus, { bg: string; text: string; label: string }> = {
@@ -328,6 +330,11 @@ function GenerateTab({ onGenerated }: { onGenerated: (spec: SpecificationSummary
   const [taxonomy, setTaxonomy]         = useState<TaxonomyFlat[]>([]);
   const [loading, setLoading]           = useState(false);
   const [error, setError]               = useState('');
+  // ── Périmètre : des procédures, ou un applicatif (ses usages dans toutes les procédures) ──
+  const [mode, setMode]                 = useState<'procedures' | 'applicatif'>('procedures');
+  const [tools, setTools]               = useState<Tool[]>([]);
+  const [toolId, setToolId]             = useState('');
+  const [toolQuery, setToolQuery]       = useState('');
 
   // ── Sources enrichies ──
   const [userInstructions, setInstructions] = useState('');
@@ -340,6 +347,12 @@ function GenerateTab({ onGenerated }: { onGenerated: (spec: SpecificationSummary
     taxonomyApi.getFlat().then(r => setTaxonomy(r.nodes ?? [])).catch(() => {});
     specificationsApi.themes().then(r => setThemes(r.themes)).catch(() => {});
   }, [fetchProcedures]);
+
+  useEffect(() => {
+    if (mode !== 'applicatif' || tools.length) return;
+    toolsApi.search('', 500).then(r => setTools([...r.tools].sort((a, b) => a.name.localeCompare(b.name, 'fr')))).catch(() => {});
+  }, [mode, tools.length]);
+  const tool = tools.find(t => t.id === toolId);
 
   // ─── Résolution auto du scope ───
   const childrenMap = useMemo(() => {
@@ -399,7 +412,9 @@ function GenerateTab({ onGenerated }: { onGenerated: (spec: SpecificationSummary
     setLoading(true);
     setError('');
     try {
-      const scope = resolveScope();
+      const scope = mode === 'applicatif' && tool
+        ? { scope_type: 'applicatif' as ScopeType, scope_id: tool.id, scope_name: tool.name }
+        : resolveScope();
       const body: GenerateRequest = {
         scope_type:        scope.scope_type,
         scope_id:          scope.scope_id,
@@ -427,7 +442,9 @@ function GenerateTab({ onGenerated }: { onGenerated: (spec: SpecificationSummary
       <div className="shrink-0 px-4 py-2 border-b border-gray-100 flex items-center gap-2">
         <Sparkles className="w-3.5 h-3.5 text-amber-500 shrink-0" />
         <span className="text-xs font-semibold text-gray-700">
-          Sélectionnez les procédures — cochez un nœud pour tout inclure, ou dépliez pour affiner
+          {mode === 'applicatif'
+            ? 'Choisissez l’applicatif à spécifier'
+            : 'Sélectionnez les procédures : cochez un nœud pour tout inclure, ou dépliez pour affiner'}
         </span>
       </div>
 
@@ -436,12 +453,41 @@ function GenerateTab({ onGenerated }: { onGenerated: (spec: SpecificationSummary
 
         {/* ── Colonne gauche : sélecteur taxonomique ── */}
         <div className="flex-1 min-w-0 border-r border-gray-100 p-3 overflow-y-auto">
-          <TaxonomyProcedureSelector
-            procedures={procedures}
-            selected={procedureIds}
-            onChange={setProcIds}
-            maxHeight="calc(100vh - 240px)"
-          />
+          <div role="tablist" aria-label="Périmètre de la spécification" className="mb-3 inline-flex rounded-lg border border-gray-200 p-0.5 text-xs">
+            {([['procedures', 'Par procédures'], ['applicatif', 'Par applicatif']] as const).map(([k, label]) => (
+              <button key={k} type="button" role="tab" aria-selected={mode === k} onClick={() => setMode(k)}
+                className={`rounded-md px-3 py-1 font-medium ${mode === k ? 'bg-[#0B6E80] text-white' : 'text-gray-600 hover:bg-gray-50'}`}>
+                {label}
+              </button>
+            ))}
+          </div>
+          {mode === 'procedures' ? (
+            <TaxonomyProcedureSelector
+              procedures={procedures}
+              selected={procedureIds}
+              onChange={setProcIds}
+              maxHeight="calc(100vh - 290px)"
+            />
+          ) : (
+            <div>
+              <p className="mb-2 text-xs text-gray-500">
+                La spécification décrit ce que l’applicatif doit permettre, d’après sa fiche et les étapes de toutes les procédures qui l’utilisent.
+              </p>
+              <input value={toolQuery} onChange={e => setToolQuery(e.target.value)} placeholder="Chercher un applicatif"
+                aria-label="Chercher un applicatif"
+                className="mb-2 w-full rounded-lg border border-gray-200 px-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-[#0B6E80]/30" />
+              <ul aria-label="Applicatifs" className="space-y-0.5 overflow-y-auto" style={{ maxHeight: 'calc(100vh - 340px)' }}>
+                {tools.filter(t => t.name.toLowerCase().includes(toolQuery.trim().toLowerCase())).map(t => (
+                  <li key={t.id}>
+                    <button type="button" onClick={() => setToolId(t.id)} aria-pressed={toolId === t.id}
+                      className={`w-full rounded-md px-2.5 py-1.5 text-left text-xs ${toolId === t.id ? 'bg-[#0B6E80]/10 font-semibold text-[#0B6E80]' : 'text-gray-700 hover:bg-gray-50'}`}>
+                      {t.name}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
         </div>
 
         {/* ── Colonne droite : options ── */}
@@ -449,10 +495,17 @@ function GenerateTab({ onGenerated }: { onGenerated: (spec: SpecificationSummary
 
           {/* Scope détecté */}
           <div className={`rounded-lg px-3 py-2.5 border transition-all ${
-            procedureIds.length > 0 ? 'border-amber-200 bg-amber-50' : 'border-gray-100 bg-gray-50'
+            (mode === 'applicatif' ? !!tool : procedureIds.length > 0) ? 'border-amber-200 bg-amber-50' : 'border-gray-100 bg-gray-50'
           }`}>
             <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400 mb-1">Périmètre détecté</p>
-            {procedureIds.length === 0 ? (
+            {mode === 'applicatif' ? (
+              tool ? (
+                <>
+                  <p className="text-xs font-semibold text-amber-800">Applicatif</p>
+                  <p className="text-xs text-gray-600 truncate">{tool.name}</p>
+                </>
+              ) : <p className="text-xs text-gray-400 italic">Aucun applicatif choisi</p>
+            ) : procedureIds.length === 0 ? (
               <p className="text-xs text-gray-400 italic">Aucune sélection</p>
             ) : (
               <>
@@ -599,7 +652,7 @@ function GenerateTab({ onGenerated }: { onGenerated: (spec: SpecificationSummary
           <button
             type="button"
             onClick={handleGenerate}
-            disabled={procedureIds.length === 0 || loading}
+            disabled={(mode === 'applicatif' ? !tool : procedureIds.length === 0) || loading}
             className="w-full flex items-center justify-center gap-2 px-4 py-2.5 bg-amber-600 text-white rounded-lg font-semibold text-sm hover:bg-amber-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
           >
             {loading ? (
@@ -611,7 +664,7 @@ function GenerateTab({ onGenerated }: { onGenerated: (spec: SpecificationSummary
 
           {loading && (
             <p className="text-[10px] text-gray-400 text-center">
-              30–90 s selon le périmètre{hasExtras ? ' et les sources' : ''}.
+              {mode === 'applicatif' ? 'De 2 à 6 minutes selon le nombre de procédures' : '30 à 90 s selon le périmètre'}{hasExtras ? ' et les sources' : ''}.
             </p>
           )}
         </div>

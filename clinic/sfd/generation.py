@@ -156,6 +156,23 @@ OBJECTIF : Produire une spécification fonctionnelle complète et cohérente.
 - Les INTERFACES sont extraites des applicatifs identifiés dans les enrichissements
 - Les DONNÉES sont extraites des données d'entrée/sortie des étapes"""
 
+    elif scope_type == "applicatif":
+        intro = f"""Tu produis la SPÉCIFICATION FONCTIONNELLE DE L'APPLICATIF "{scope_name}", telle qu'elle ressort de {procedure_count} procédure(s) qui l'utilisent.
+Le document sert à préparer la reprise de ces usages dans un progiciel cible : il décrit CE QUE l'applicatif doit permettre, pas un logiciel imaginaire.
+
+OBJECTIF ET RÈGLES PROPRES À CE PÉRIMÈTRE (prioritaires sur les consignes générales) :
+- Les MODULES regroupent les usages de l'applicatif par domaine fonctionnel (ex. saisie, contrôle, édition, échange) ; un module ne mélange pas deux domaines
+- Chaque FONCTION correspond à une ou plusieurs étapes réalisées avec l'applicatif ; sa description cite la procédure d'origine par sa référence (ou son nom si elle n'en a pas) et le numéro d'étape, jamais par un numéro d'ordre comme « Procédure 7 »
+- Les CAS D'UTILISATION suivent les procédures : un cas par procédure (ou par variante majeure), avec l'acteur réel de l'étape
+- Les INTERFACES UI reprennent UNIQUEMENT les écrans connus, avec leurs noms et leurs champs exacts. Si des étapes n'ont pas d'écran connu, ne crée pas d'écran : regroupe-les dans UNE hypothèse (« Écrans à identifier pour : » suivi des étapes, procédure par procédure)
+- Les INTERFACES EXTERNES sont les échanges avec les autres applicatifs (étapes juste avant et juste après dans un autre applicatif). systeme_tiers = le nom de cet applicatif. format_echange = « À préciser » si la source ne le dit pas
+- Les RÈGLES DE GESTION reprennent les règles propres à l'applicatif, les règles de gestion des procédures qui le citent et les conditions des étapes ; aucune règle inventée
+- Les SPÉCIFICATIONS DE DONNÉES reprennent les données manipulées et les champs des écrans
+- La MATRICE DE TRAÇABILITÉ part des étapes sources : id_besoin_source = « référence (ou nom) de la procédure, étape n° »
+- AUCUNE INVENTION : pas de chiffre, de délai, de volume, de nom de personne ni de technologie absents des sources. Exigences non fonctionnelles : seulement celles que les sources justifient (durées, fréquences, indicateurs des étapes) ; sinon une seule ligne « À préciser en atelier »
+- meta.client = "" ; meta.auteurs = [] ; meta.historique_revisions = [] (renseignés plus tard par l'équipe)
+- Schémas : SCH001 sequenceDiagram du flux principal entre acteurs, l'applicatif et ses voisins ; SCH002 flowchart TD de la principale décision ; SCH003 graph LR de l'applicatif et des applicatifs avec lesquels il échange"""
+
     else:  # 'procedures' — sélection individuelle
         intro = f"""Tu produis un SFD HYPER-DÉTAILLÉ pour {procedure_count} procédure(s) sélectionnée(s).
 
