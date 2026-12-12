@@ -1,558 +1,389 @@
 'use client';
 
-import { useState, useEffect, useMemo } from 'react';
+// Analyse > Applicatifs : le bout en bout d'un applicatif. À gauche les applicatifs ; à droite, pour celui choisi,
+// chaque procédure qui l'utilise avec son sous-logigramme (seulement ses étapes à lui, dans leur ordre) ou la
+// procédure complète avec ses étapes en évidence. Un clic sur une étape montre son détail (description,
+// déclencheur, écrans) ; les règles de gestion qui citent l'applicatif sont sous chaque procédure.
+// Le dossier de l'applicatif se télécharge en Word (avec les sous-logigrammes) ou en Excel.
+
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import {
-    RefreshCw, AlertCircle, ExternalLink,
-    Layers, ChevronRight, X, Search,
-    Wrench, FileText, Share2, Settings2,
-} from 'lucide-react';
+import { AlertCircle, ChevronDown, Download, ExternalLink, Loader2, RefreshCw, Search, Server, Settings2 } from 'lucide-react';
 import { useProceduresStore } from '@/store/proceduresStore';
-import { Procedure } from '@/lib/orchestrationApi';
-import GrapheApplicatifs from '@/components/orchestration/GrapheApplicatifs';
-import GrapheLiaisons from '@/components/orchestration/GrapheLiaisons';
-import ToolDetailPanel from '@/components/orchestration/ToolDetailPanel';
-import { editorHref } from '@/lib/procedureViews';
-import { toolsApi, normToolName, type Tool } from '@/lib/toolsApi';
+import { orchestrationApi, type Procedure } from '@/lib/orchestrationApi';
+import { toolsApi, normToolName, splitToolNames, type Tool } from '@/lib/toolsApi';
 import { useToolRenamed } from '@/lib/toolRename';
+import { editorHref } from '@/lib/procedureViews';
+import { generateBPMNSimple } from '@/logic/bpmnGeneratorSimple';
+import { rulesCiting, toolSteps, toolSubWorkflow, SUB_START, SUB_END } from '@/logic/toolSubWorkflow';
+import type { Table1Row } from '@/logic/types';
+import type { TaskEnrichment } from '@/logic/bpmnTypes';
+import StepLinkedDiagram from '@/components/shared/StepLinkedDiagram';
+import ToolChips from '@/components/orchestration/ToolChips';
+import StepScreensPicker from '@/components/orchestration/StepScreensPicker';
+import ToolDetailPanel from '@/components/orchestration/ToolDetailPanel';
+import ApplicatifsMatrice from '@/components/orchestration/ApplicatifsMatrice';
+import { buildDossier, downloadDossier, type DossierSource } from '@/lib/toolDossier';
 
-// ─── Types ────────────────────────────────────────────────────
+type Version = 'asis' | 'tobe';
+type Mode = 'sous' | 'complet';
 
-interface ToolUsage {
-    outil: string;
-    /** couleur de l'applicatif au référentiel */
-    color: string | null;
-    procedures: {
-        id: string;
-        nom: string;
-        category: string;
-        status: string;
-        etapes: { id: string; nom: string; acteur: string }[];
-    }[];
-    totalEtapes: number;
-    score: number; // nb_procedures * nb_etapes_total
-}
+interface Source extends DossierSource { procId: string }
+interface Usage { name: string; key: string; color: string | null; steps: number; procs: number }
 
-// ─── Couleurs outils ──────────────────────────────────────────
-
-const TOOL_COLORS: Record<string, { bg: string; text: string; dot: string }> = {
-    'Nov@': { bg: 'bg-emerald-100', text: 'text-emerald-800', dot: '#10b981' },
-    'SWIFT': { bg: 'bg-blue-100', text: 'text-blue-800', dot: '#3b82f6' },
-    'Swift': { bg: 'bg-blue-100', text: 'text-blue-800', dot: '#3b82f6' },
-    'TI+': { bg: 'bg-violet-100', text: 'text-violet-800', dot: '#8b5cf6' },
-    'TIPLUS': { bg: 'bg-violet-100', text: 'text-violet-800', dot: '#8b5cf6' },
-    'Evolan': { bg: 'bg-cyan-100', text: 'text-cyan-800', dot: '#06b6d4' },
-    'Email': { bg: 'bg-orange-100', text: 'text-orange-800', dot: '#f97316' },
-    'Outlook': { bg: 'bg-orange-100', text: 'text-orange-800', dot: '#f97316' },
-    'SAP': { bg: 'bg-yellow-100', text: 'text-yellow-800', dot: '#eab308' },
-    'DOCFLOW': { bg: 'bg-pink-100', text: 'text-pink-800', dot: '#ec4899' },
-    'default': { bg: 'bg-gray-100', text: 'text-gray-700', dot: '#6b7280' },
+const PALETTE = ['#0B6E80', '#2C7BE5', '#8E44AD', '#475569', '#4F46E5', '#BE185D', '#1E3A8A', '#0E7490'];
+const colorOf = (u: { name: string; color: string | null }) => {
+    if (u.color && /^#[0-9a-f]{6}$/i.test(u.color)) return u.color;
+    let h = 0; for (const c of u.name) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+    return PALETTE[h % PALETTE.length];
 };
+const plural = (n: number, w: string) => `${n} ${w}${n > 1 ? 's' : ''}`;
+const enrOf = (p: Procedure): Record<string, TaskEnrichment> => (p.enrichments_json || {}) as Record<string, TaskEnrichment>;
 
-/** La couleur choisie au référentiel quand il y en a une ; sinon une couleur devinée d'après le nom. */
-function getToolColor(outil: string, refColor?: string | null): { bg: string; text: string; dot: string; style?: React.CSSProperties } {
-    if (refColor && /^#[0-9a-f]{6}$/i.test(refColor)) {
-        return { bg: '', text: 'text-gray-800', dot: refColor, style: { backgroundColor: `${refColor}26`, boxShadow: `inset 3px 0 0 ${refColor}` } };
-    }
-    for (const [key, val] of Object.entries(TOOL_COLORS)) {
-        if (key !== 'default' && outil.toLowerCase().includes(key.toLowerCase())) return val;
-    }
-    return TOOL_COLORS.default;
+function sourceOf(p: Procedure, procId: string): Source {
+    return {
+        id: p.id, procId, title: p.nom, ref: p.ref || '', rows: (p.workflow_json || []) as Table1Row[],
+        enrichments: enrOf(p), metadata: p.metadata,
+    };
 }
-
-// ─── Extraction des outils depuis workflow_json ───────────────
-
-/** Les étapes sont regroupées par applicatif aux majuscules et espaces près (« Share  point » = « share point »),
- *  sous le nom du référentiel quand il le connaît. */
-function extractToolUsages(procedures: Procedure[], referential: Tool[] = []): ToolUsage[] {
-    const toolMap = new Map<string, ToolUsage>();
-    const refByKey = new Map(referential.map(t => [normToolName(t.name), t]));
-
-    for (const proc of procedures) {
-        const workflow: any[] = (proc as any).workflow_json || [];
-        if (!workflow.length) continue;
-
-        for (const step of workflow) {
-            const value = (step.outil || '').trim();
-            if (!value) continue;
-            // plusieurs applicatifs sur l'étape (« DOCFLOW, E-trade ») : l'étape compte pour chacun ;
-            // un nom du référentiel qui contient « / » (« Outil gel des avoirs / PPE ») reste entier
-            const names = refByKey.has(normToolName(value)) ? [value]
-                : value.split(/\s*[,;/]\s*|\s+\+\s+/).map((s: string) => s.trim()).filter(Boolean);
-            for (const raw of names) {
-                const key = normToolName(raw);
-
-                if (!toolMap.has(key)) {
-                    const ref = refByKey.get(key);
-                    toolMap.set(key, { outil: ref?.name ?? raw, color: ref?.color ?? null, procedures: [], totalEtapes: 0, score: 0 });
-                }
-                const tu = toolMap.get(key)!;
-
-                let procEntry = tu.procedures.find(p => p.id === proc.id);
-                if (!procEntry) {
-                    procEntry = { id: proc.id, nom: proc.nom, category: proc.category, status: proc.status, etapes: [] };
-                    tu.procedures.push(procEntry);
-                }
-                if (!procEntry.etapes.some(e => e.id === step.id)) {
-                    procEntry.etapes.push({ id: step.id, nom: step.étape || step.etape || '', acteur: step.acteur || '' });
-                    tu.totalEtapes++;
-                }
-            }
-        }
-    }
-
-    // Calculer les scores
-    for (const tu of toolMap.values()) {
-        tu.score = tu.procedures.length * tu.totalEtapes;
-    }
-
-    return Array.from(toolMap.values()).sort((a, b) => b.score - a.score);
-}
-
-// ─── Vue 1 : Matrice outil × procédure ───────────────────────
-
-function MatriceView({ toolUsages, procedures, onSelectTool }: {
-    toolUsages: ToolUsage[];
-    procedures: Procedure[];
-    onSelectTool: (outil: string) => void;
-}) {
-    const [search, setSearch] = useState('');
-    const filteredTools = toolUsages.filter(tu =>
-        tu.outil.toLowerCase().includes(search.toLowerCase())
-    );
-    const procsWithWorkflow = procedures.filter(p => ((p as any).workflow_json || []).length > 0);
-
-    return (
-        <div className="space-y-4">
-            <div className="flex items-center gap-3">
-                <div className="relative flex-1 max-w-xs">
-                    <Search className="absolute left-3 top-2.5 w-4 h-4 text-gray-400" />
-                    <input
-                        type="text"
-                        placeholder="Filtrer les applicatifs…"
-                        value={search}
-                        onChange={e => setSearch(e.target.value)}
-                        className="w-full pl-9 pr-4 py-2 text-sm border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-200"
-                    />
-                </div>
-                <p className="text-sm text-gray-400">
-                    {filteredTools.length} outil{filteredTools.length > 1 ? 's' : ''} — {procsWithWorkflow.length} procédure{procsWithWorkflow.length > 1 ? 's' : ''}
-                </p>
-            </div>
-
-            <div className="bg-white rounded-2xl border border-gray-200 overflow-auto shadow-sm">
-                <table className="text-xs w-full">
-                    <thead>
-                        <tr className="bg-gray-50 border-b border-gray-200">
-                            <th className="sticky left-0 z-10 bg-gray-50 text-left px-4 py-3 font-bold text-gray-600 uppercase tracking-wide min-w-[200px]">
-                                Outil
-                            </th>
-                            <th className="px-3 py-3 text-center font-bold text-gray-600 uppercase tracking-wide whitespace-nowrap">
-                                Score
-                            </th>
-                            <th className="px-3 py-3 text-center font-bold text-gray-600 uppercase tracking-wide whitespace-nowrap">
-                                Procédures
-                            </th>
-                            <th className="px-3 py-3 text-center font-bold text-gray-600 uppercase tracking-wide whitespace-nowrap">
-                                Étapes
-                            </th>
-                            {procsWithWorkflow.slice(0, 12).map(proc => (
-                                <th key={proc.id} className="px-2 py-3 font-medium text-gray-500 text-center max-w-[100px]">
-                                    <div className="truncate max-w-[90px] mx-auto" title={proc.nom}>
-                                        {proc.nom.length > 18 ? proc.nom.slice(0, 18) + '…' : proc.nom}
-                                    </div>
-                                </th>
-                            ))}
-                        </tr>
-                    </thead>
-                    <tbody className="divide-y divide-gray-100">
-                        {filteredTools.map(tu => {
-                            const color = getToolColor(tu.outil, tu.color);
-                            const maxScore = toolUsages[0]?.score || 1;
-                            const pct = Math.round((tu.score / maxScore) * 100);
-                            return (
-                                <tr key={tu.outil}
-                                    className="hover:bg-blue-50/30 cursor-pointer transition-colors"
-                                    onClick={() => onSelectTool(tu.outil)}
-                                >
-                                    <td className="sticky left-0 z-10 bg-white px-4 py-3">
-                                        <div className="flex items-center gap-2">
-                                            <span className={`inline-flex items-center px-2 py-0.5 rounded-md text-xs font-semibold ${color.bg} ${color.text}`} style={color.style}>
-                                                {tu.outil}
-                                            </span>
-                                        </div>
-                                    </td>
-                                    <td className="px-3 py-3 text-center">
-                                        <div className="flex items-center gap-1.5 justify-center">
-                                            <div className="w-16 h-1.5 bg-gray-100 rounded-full overflow-hidden">
-                                                <div className="h-full bg-blue-500 rounded-full" style={{ width: `${pct}%` }} />
-                                            </div>
-                                            <span className="font-bold text-gray-700">{tu.score}</span>
-                                        </div>
-                                    </td>
-                                    <td className="px-3 py-3 text-center">
-                                        <span className="font-semibold text-blue-700">{tu.procedures.length}</span>
-                                    </td>
-                                    <td className="px-3 py-3 text-center">
-                                        <span className="font-semibold text-gray-700">{tu.totalEtapes}</span>
-                                    </td>
-                                    {procsWithWorkflow.slice(0, 12).map(proc => {
-                                        const found = tu.procedures.find(p => p.id === proc.id);
-                                        return (
-                                            <td key={proc.id} className="px-2 py-3 text-center">
-                                                {found ? (
-                                                    <div className="flex items-center justify-center">
-                                                        <div
-                                                            className="w-6 h-6 rounded-full flex items-center justify-center text-white text-[10px] font-bold"
-                                                            style={{ backgroundColor: color.dot }}
-                                                            title={`${found.etapes.length} étape${found.etapes.length > 1 ? 's' : ''}`}
-                                                        >
-                                                            {found.etapes.length}
-                                                        </div>
-                                                    </div>
-                                                ) : (
-                                                    <span className="text-gray-200">·</span>
-                                                )}
-                                            </td>
-                                        );
-                                    })}
-                                </tr>
-                            );
-                        })}
-                    </tbody>
-                </table>
-                {filteredTools.length === 0 && (
-                    <div className="text-center py-12 text-gray-400 text-sm">
-                        Aucun applicatif trouvé
-                    </div>
-                )}
-            </div>
-        </div>
-    );
-}
-
-// ─── Vue 4 : Détail par outil ─────────────────────────────────
-
-function DetailView({ toolUsages, selectedOutil, onSelectTool, onClearTool, onOpenStudio }: {
-    toolUsages: ToolUsage[];
-    selectedOutil: string | null;
-    onSelectTool: (outil: string) => void;
-    onClearTool: () => void;
-    onOpenStudio: (id: string) => void;
-}) {
-    const [expandedProc, setExpandedProc] = useState<string | null>(null);
-    const [search, setSearch] = useState('');
-    const [managingTool, setManagingTool] = useState<string | null>(null);
-
-    const selected = selectedOutil ? toolUsages.find(tu => tu.outil === selectedOutil) : null;
-    const filteredTools = toolUsages.filter(tu =>
-        tu.outil.toLowerCase().includes(search.toLowerCase())
-    );
-
-    return (
-        <div className="flex gap-5 h-full">
-            {/* Liste outils */}
-            <div className="w-72 flex-shrink-0 bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden flex flex-col">
-                <div className="px-4 py-3 border-b border-gray-100">
-                    <div className="relative">
-                        <Search className="absolute left-3 top-2.5 w-3.5 h-3.5 text-gray-400" />
-                        <input
-                            type="text"
-                            placeholder="Rechercher…"
-                            value={search}
-                            onChange={e => setSearch(e.target.value)}
-                            className="w-full pl-8 pr-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-200"
-                        />
-                    </div>
-                </div>
-                <div className="overflow-y-auto flex-1">
-                    {filteredTools.map(tu => {
-                        const color = getToolColor(tu.outil, tu.color);
-                        const isSelected = selectedOutil === tu.outil;
-                        const maxScore = toolUsages[0]?.score || 1;
-                        const pct = Math.round((tu.score / maxScore) * 100);
-                        return (
-                            <button
-                                key={tu.outil}
-                                type="button"
-                                onClick={() => { onSelectTool(tu.outil); setExpandedProc(null); }}
-                                className={`w-full text-left px-4 py-3 border-b border-gray-50 transition-colors ${isSelected ? 'bg-blue-50 border-l-4 border-l-blue-500' : 'hover:bg-gray-50'}`}
-                            >
-                                <div className="flex items-center justify-between mb-1.5">
-                                    <span className={`text-xs font-bold px-2 py-0.5 rounded ${color.bg} ${color.text}`} style={color.style}>
-                                        {tu.outil}
-                                    </span>
-                                    <span className="text-xs text-gray-400 font-bold">#{toolUsages.indexOf(tu) + 1}</span>
-                                </div>
-                                <div className="flex items-center gap-2">
-                                    <div className="flex-1 h-1 bg-gray-100 rounded-full overflow-hidden">
-                                        <div className="h-full bg-blue-400 rounded-full" style={{ width: `${pct}%` }} />
-                                    </div>
-                                    <span className="text-[10px] text-gray-400">
-                                        {tu.procedures.length}p · {tu.totalEtapes}e
-                                    </span>
-                                </div>
-                            </button>
-                        );
-                    })}
-                </div>
-            </div>
-
-            {/* Détail */}
-            <div className="flex-1 overflow-y-auto">
-                {!selected ? (
-                    <div className="h-64 flex items-center justify-center text-gray-400">
-                        <div className="text-center">
-                            <Wrench className="w-10 h-10 mx-auto mb-3 opacity-20" />
-                            <p className="text-sm">Sélectionnez un applicatif pour voir son détail</p>
-                        </div>
-                    </div>
-                ) : (
-                    <div className="space-y-4">
-                        {/* Header outil */}
-                        <div className="bg-white rounded-2xl border border-gray-200 shadow-sm p-5">
-                            <div className="flex items-start justify-between">
-                                <div>
-                                    <div className="flex items-center gap-3 mb-2">
-                                        <span className={`text-sm font-bold px-3 py-1 rounded-lg ${getToolColor(selected.outil, selected.color).bg} ${getToolColor(selected.outil, selected.color).text}`} style={getToolColor(selected.outil, selected.color).style}>
-                                            {selected.outil}
-                                        </span>
-                                        <span className="text-xs text-gray-400">Rang #{toolUsages.indexOf(selected) + 1} par criticité</span>
-                                    </div>
-                                    <div className="flex items-center gap-6 mt-3">
-                                        {[
-                                            { label: 'Score criticité', value: selected.score, color: 'text-blue-700' },
-                                            { label: 'Procédures', value: selected.procedures.length, color: 'text-indigo-700' },
-                                            { label: 'Étapes totales', value: selected.totalEtapes, color: 'text-gray-700' },
-                                        ].map(stat => (
-                                            <div key={stat.label} className="text-center">
-                                                <p className={`text-2xl font-bold ${stat.color}`}>{stat.value}</p>
-                                                <p className="text-xs text-gray-400 mt-0.5">{stat.label}</p>
-                                            </div>
-                                        ))}
-                                    </div>
-                                </div>
-                                <div className="flex items-center gap-2 shrink-0">
-                                    <button type="button" onClick={() => setManagingTool(selected.outil)}
-                                        className="flex items-center gap-1.5 px-3 py-1.5 bg-violet-50 text-violet-700 border border-violet-200 rounded-lg text-xs font-medium hover:bg-violet-100 transition-colors">
-                                        <Settings2 className="w-3.5 h-3.5" />Gérer l&apos;applicatif
-                                    </button>
-                                    <button type="button" onClick={onClearTool}
-                                        className="p-1.5 hover:bg-gray-100 rounded-lg transition-colors">
-                                        <X className="w-4 h-4 text-gray-400" />
-                                    </button>
-                                </div>
-                            </div>
-                        </div>
-
-                        {managingTool && (
-                            <ToolDetailPanel toolName={managingTool} onClose={() => setManagingTool(null)} />
-                        )}
-
-                        {/* Procédures concernées */}
-                        <div className="space-y-3">
-                            <h4 className="text-sm font-bold text-gray-700 px-1">
-                                Procédures concernées ({selected.procedures.length})
-                            </h4>
-                            {selected.procedures.map(proc => (
-                                <div key={proc.id} className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
-                                    <div
-                                        className="flex items-center gap-3 px-5 py-3.5 cursor-pointer hover:bg-gray-50 transition-colors"
-                                        onClick={() => setExpandedProc(expandedProc === proc.id ? null : proc.id)}
-                                    >
-                                        <div className="flex-1 min-w-0">
-                                            <p className="text-sm font-semibold text-gray-900 truncate">{proc.nom}</p>
-                                            <p className="text-xs text-gray-400 mt-0.5">{proc.category} · {proc.status}</p>
-                                        </div>
-                                        <span className="text-xs bg-blue-100 text-blue-700 font-bold px-2 py-0.5 rounded-full flex-shrink-0">
-                                            {proc.etapes.length} étape{proc.etapes.length > 1 ? 's' : ''}
-                                        </span>
-                                        <button
-                                            type="button"
-                                            title="Ouvrir dans le chat"
-                                            onClick={e => { e.stopPropagation(); onOpenStudio(proc.id); }}
-                                            className="flex items-center gap-1 px-2.5 py-1.5 bg-neutral-900 text-white rounded-lg text-xs font-semibold hover:bg-neutral-700 transition-colors flex-shrink-0"
-                                        >
-                                            <ExternalLink className="w-3 h-3" />Chat
-                                        </button>
-                                        <ChevronRight className={`w-4 h-4 text-gray-400 transition-transform flex-shrink-0 ${expandedProc === proc.id ? 'rotate-90' : ''}`} />
-                                    </div>
-
-                                    {expandedProc === proc.id && (
-                                        <div className="border-t border-gray-100 bg-gray-50/50">
-                                            {proc.etapes.map((etape, idx) => (
-                                                <div key={etape.id} className="flex items-center gap-3 px-5 py-2.5 border-b border-gray-100 last:border-0">
-                                                    <span className="w-5 h-5 rounded-full bg-gray-200 text-gray-600 text-[10px] font-bold flex items-center justify-center flex-shrink-0">
-                                                        {idx + 1}
-                                                    </span>
-                                                    <p className="flex-1 text-sm text-gray-800">{etape.nom}</p>
-                                                    {etape.acteur && (
-                                                        <span className="text-xs text-gray-400 bg-white border border-gray-200 px-2 py-0.5 rounded-full flex-shrink-0">
-                                                            {etape.acteur}
-                                                        </span>
-                                                    )}
-                                                </div>
-                                            ))}
-                                        </div>
-                                    )}
-                                </div>
-                            ))}
-                        </div>
-                    </div>
-                )}
-            </div>
-        </div>
-    );
-}
-
-// ─── ApplicatifsPanel ─────────────────────────────────────────
-
-type View = 'matrice' | 'liaisons' | 'graphe' | 'detail';
 
 export default function ApplicatifsPanel() {
-    const router = useRouter();
     const { procedures, loading, error, fetchProcedures } = useProceduresStore();
-    const [view, setView] = useState<View>('matrice');
-    const [selectedOutil, setSelectedOutil] = useState<string | null>(null);
-
-    // Le référentiel donne le nom de référence et la couleur ; indisponible, on garde les noms des étapes
     const [referential, setReferential] = useState<Tool[]>([]);
+    const [version, setVersion] = useState<Version>('asis');
+    const [tobes, setTobes] = useState<Map<string, Procedure | null> | null>(null);
+    const [tobeLoading, setTobeLoading] = useState(false);
+    const [search, setSearch] = useState('');
+    const [view, setView] = useState<'bout' | 'matrice'>('bout');
+    const [selected, setSelected] = useState<string | null>(() =>
+        typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('applicatif') : null);
+
     const loadReferential = () => toolsApi.search('', 500).then(r => setReferential(r.tools)).catch(() => {});
-
-    useEffect(() => { fetchProcedures(); void loadReferential(); }, []);
-
-    // Renommé ou fusionné depuis la fiche : les procédures ont changé côté serveur
+    useEffect(() => { void fetchProcedures(); void loadReferential(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
     useToolRenamed(r => {
-        void fetchProcedures(true); void loadReferential();
-        setSelectedOutil(s => (s && r.olds.some(o => normToolName(o) === normToolName(s)) ? r.name : s));
+        void fetchProcedures(true); void loadReferential(); setTobes(null);
+        setSelected(s => (s && r.olds.some(o => normToolName(o) === normToolName(s)) ? r.name : s));
     });
 
-    const toolUsages = useMemo(() => extractToolUsages(procedures, referential), [procedures, referential]);
+    const asis = useMemo(() => procedures.filter(p => !p.asis_id), [procedures]);
 
-    const handleSelectTool = (outil: string) => {
-        setSelectedOutil(outil);
-        setView('detail');
-    };
+    // TO BE : chargés à la demande (une requête par procédure qui en a un)
+    useEffect(() => {
+        if (version !== 'tobe' || tobes) return;
+        let cancelled = false;
+        setTobeLoading(true);
+        (async () => {
+            const withTobe = asis.filter(p => p.tobe_id);
+            const map = new Map<string, Procedure | null>();
+            for (let i = 0; i < withTobe.length; i += 6) {
+                const chunk = withTobe.slice(i, i + 6);
+                const res = await Promise.all(chunk.map(p => orchestrationApi.getTobe(p.id).then(r => r.tobe).catch(() => null)));
+                chunk.forEach((p, j) => map.set(p.id, res[j]));
+            }
+            if (!cancelled) { setTobes(map); setTobeLoading(false); }
+        })();
+        return () => { cancelled = true; };
+    }, [version, tobes, asis]);
 
-    const handleOpenStudio = (id: string) => {
-        router.push(editorHref(id));  // comme les autres listes : l'éditeur de l'espace de travail
-    };
+    const sources: Source[] = useMemo(() => {
+        if (version === 'asis') return asis.map(p => sourceOf(p, p.id));
+        return asis.flatMap(p => { const t = tobes?.get(p.id); return t ? [sourceOf({ ...t, nom: t.nom || p.nom, ref: t.ref || p.ref }, p.id)] : []; });
+    }, [version, asis, tobes]);
 
-    const VIEWS: { id: View; label: string; icon: React.ReactNode }[] = [
-        { id: 'matrice',  label: 'Matrice',   icon: <Layers className="w-4 h-4" /> },
-        { id: 'liaisons', label: 'Liaisons',  icon: <Share2 className="w-4 h-4" /> },
-        { id: 'graphe',   label: 'Arbre',     icon: <FileText className="w-4 h-4" /> },
-        { id: 'detail',   label: 'Détail',    icon: <Wrench className="w-4 h-4" /> },
-    ];
+    // applicatifs cités par les étapes, sous le nom du référentiel quand il le connaît
+    const usages: Usage[] = useMemo(() => {
+        const ref = new Map(referential.map(t => [normToolName(t.name), t]));
+        const map = new Map<string, Usage & { procSet: Set<string> }>();
+        for (const s of sources) for (const r of s.rows) {
+            if (r.typeBpmn === 'StartEvent' || r.typeBpmn === 'EndEvent') continue;
+            for (const n of splitToolNames(r.outil)) {
+                const key = normToolName(n);
+                const u = map.get(key) ?? { name: ref.get(key)?.name ?? n, key, color: ref.get(key)?.color ?? null, steps: 0, procs: 0, procSet: new Set<string>() };
+                u.steps++; u.procSet.add(s.procId); u.procs = u.procSet.size;
+                map.set(key, u);
+            }
+        }
+        return [...map.values()].sort((a, b) => b.steps - a.steps || a.name.localeCompare(b.name, 'fr'));
+    }, [sources, referential]);
+
+    const current = usages.find(u => u.key === normToolName(selected || '')) ?? usages[0] ?? null;
+    useEffect(() => {
+        if (!current || typeof window === 'undefined') return;
+        const url = new URL(window.location.href);
+        if (url.searchParams.get('applicatif') !== current.name) { url.searchParams.set('applicatif', current.name); window.history.replaceState(null, '', url.toString()); }
+    }, [current?.name]); // eslint-disable-line react-hooks/exhaustive-deps
+
+    const q = search.trim().toLocaleLowerCase('fr');
+    const shown = usages.filter(u => !q || u.name.toLocaleLowerCase('fr').includes(q));
 
     if (loading && procedures.length === 0) return (
-        <div className="p-8 flex items-center justify-center h-64">
-            <div className="text-center text-gray-400">
-                <RefreshCw className="w-7 h-7 animate-spin mx-auto mb-2 text-blue-400" />
-                <p className="text-sm">Chargement…</p>
-            </div>
-        </div>
+        <div className="flex items-center justify-center h-64 text-gray-400 text-sm"><RefreshCw className="w-5 h-5 animate-spin mr-2" />Chargement des procédures…</div>
     );
-
     if (error) return (
-        <div className="p-8">
-            <div className="bg-red-50 border border-red-200 rounded-lg p-4 text-red-700 text-sm flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 flex-shrink-0" />{error}
-                <button onClick={() => fetchProcedures(true)} className="ml-auto px-3 py-1 bg-red-100 rounded text-xs">Réessayer</button>
-            </div>
-        </div>
+        <div className="m-6 bg-red-50 border border-red-200 rounded-xl p-4 flex items-center gap-2 text-sm text-red-700"><AlertCircle className="w-4 h-4" />{error}</div>
     );
-
-    const totalEtapes = toolUsages.reduce((s, t) => s + t.totalEtapes, 0);
-    const procsWithWorkflow = procedures.filter(p => ((p as any).workflow_json || []).length > 0).length;
 
     return (
-        <div className="p-8 space-y-4 h-full flex flex-col">
-
-            {/* ── Header compact ── */}
-            <div className="flex items-start justify-between gap-4 flex-shrink-0">
-                <div>
-                    <h2 className="text-xl font-bold text-gray-900">Cartographie Applicative</h2>
-                    {/* Stats inline sous le titre */}
-                    {toolUsages.length > 0 ? (
-                        <div className="flex items-center flex-wrap gap-2 mt-1.5">
-                            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 bg-blue-50 border border-blue-100 rounded-full text-xs font-semibold text-blue-700">
-                                <span className="w-1.5 h-1.5 rounded-full bg-blue-500 shrink-0" />
-                                {toolUsages.length} applicatifs
-                            </span>
-                            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 bg-red-50 border border-red-100 rounded-full text-xs font-semibold text-red-600">
-                                <span className="w-1.5 h-1.5 rounded-full bg-red-400 shrink-0" />
-                                {toolUsages[0]?.outil} — critique
-                            </span>
-                            <span className="text-xs text-gray-400">
-                                {totalEtapes.toLocaleString('fr-FR')} étapes
-                                · {procsWithWorkflow} procédure{procsWithWorkflow > 1 ? 's' : ''}
-                                · score max {toolUsages[0]?.score.toLocaleString('fr-FR')}
-                            </span>
-                        </div>
-                    ) : (
-                        <p className="text-sm text-gray-400 mt-0.5">Aucun applicatif détecté dans les procédures</p>
-                    )}
+        <div className="h-full flex min-h-0 bg-gray-50">
+            {/* Applicatifs */}
+            <aside className="w-72 shrink-0 border-r border-gray-200 bg-white flex flex-col min-h-0">
+                <div className="p-3 border-b border-gray-100 space-y-2">
+                    <div className="flex items-center justify-between">
+                        <h2 className="text-sm font-bold text-gray-900">Applicatifs <span className="text-gray-400 font-normal">({usages.length})</span></h2>
+                        <VersionSwitch value={version} onChange={setVersion} />
+                    </div>
+                    <div className="relative">
+                        <Search className="w-3.5 h-3.5 text-gray-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                        <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Rechercher un applicatif"
+                            className="w-full pl-8 pr-2 py-1.5 text-sm border border-gray-200 rounded-lg" />
+                    </div>
                 </div>
+                <ul className="flex-1 overflow-y-auto" aria-label="Applicatifs">
+                    {tobeLoading && <li className="px-4 py-3 text-xs text-gray-400 flex items-center gap-2"><Loader2 className="w-3.5 h-3.5 animate-spin" />Chargement des TO BE…</li>}
+                    {shown.map(u => {
+                        const on = current?.key === u.key;
+                        return (
+                            <li key={u.key}>
+                                <button type="button" onClick={() => { setSelected(u.name); setView('bout'); }} aria-current={on || undefined}
+                                    className={`w-full text-left px-4 py-2.5 border-l-[3px] flex items-center gap-2.5 ${on ? 'border-[#0B6E80] bg-[#0B6E80]/[0.06]' : 'border-transparent hover:bg-gray-50'}`}>
+                                    <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: colorOf(u) }} />
+                                    <span className="flex-1 min-w-0">
+                                        <span className={`block text-sm truncate ${on ? 'font-semibold text-gray-900' : 'text-gray-800'}`}>{u.name}</span>
+                                        <span className="block text-[11px] text-gray-400">{plural(u.procs, 'procédure')}, {plural(u.steps, 'étape')}</span>
+                                    </span>
+                                </button>
+                            </li>
+                        );
+                    })}
+                    {!shown.length && !tobeLoading && <li className="px-4 py-8 text-center text-xs text-gray-400">{q ? 'Aucun applicatif ne correspond.' : 'Aucune étape n’a d’applicatif.'}</li>}
+                </ul>
+            </aside>
 
-                {/* Tabs + refresh sur la même ligne */}
-                <div className="flex items-center gap-2 shrink-0">
-                    <div className="flex items-center gap-1 bg-gray-100 rounded-xl p-1">
-                        {VIEWS.map(v => (
-                            <button
-                                key={v.id}
-                                type="button"
-                                onClick={() => setView(v.id)}
-                                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium transition-all ${
-                                    view === v.id ? 'bg-white text-blue-700 shadow-sm' : 'text-gray-500 hover:text-gray-700'
-                                }`}
-                            >
-                                {v.icon}{v.label}
-                            </button>
+            {/* Bout en bout de l'applicatif choisi */}
+            <main className="flex-1 min-w-0 overflow-y-auto">
+                <div className="px-6 pt-4 flex">
+                    <div className="inline-flex rounded-lg border border-gray-200 bg-white p-0.5 text-xs font-medium" role="tablist" aria-label="Vue">
+                        {([['bout', 'Par applicatif'], ['matrice', 'Matrice']] as const).map(([v, l]) => (
+                            <button key={v} type="button" role="tab" aria-selected={view === v} onClick={() => setView(v)}
+                                className={`px-3 py-1 rounded-md ${view === v ? 'bg-[#0B6E80] text-white' : 'text-gray-600 hover:text-gray-900'}`}>{l}</button>
                         ))}
                     </div>
-                    <button type="button" title="Actualiser" onClick={() => fetchProcedures(true)}
-                        className="p-2 border border-gray-200 rounded-lg hover:bg-gray-50 transition-colors bg-white">
-                        <RefreshCw className={`w-4 h-4 text-gray-400 ${loading ? 'animate-spin' : ''}`} />
-                    </button>
                 </div>
+                {view === 'matrice'
+                    ? <div className="px-6 pb-6 pt-4"><ApplicatifsMatrice sources={sources} tools={shown.map(u => ({ ...u, color: colorOf(u) }))}
+                        onSelect={n => { setSelected(n); setView('bout'); }} /></div>
+                    : current
+                    ? <ToolEndToEnd key={current.key + version} usage={current} version={version} sources={sources} />
+                    : <div className="h-64 flex flex-col items-center justify-center text-gray-400 text-sm"><Server className="w-8 h-8 mb-2 opacity-30" />Choisissez un applicatif.</div>}
+            </main>
+        </div>
+    );
+}
+
+function VersionSwitch({ value, onChange }: { value: Version; onChange: (v: Version) => void }) {
+    return (
+        <div className="inline-flex rounded-lg border border-gray-200 p-0.5 text-[11px] font-semibold" role="group" aria-label="Version">
+            {(['asis', 'tobe'] as const).map(v => (
+                <button key={v} type="button" onClick={() => onChange(v)} aria-pressed={value === v}
+                    className={`px-2 py-0.5 rounded-md ${value === v ? 'bg-[#0B6E80] text-white' : 'text-gray-500 hover:text-gray-800'}`}>
+                    {v === 'asis' ? 'AS IS' : 'TO BE'}
+                </button>
+            ))}
+        </div>
+    );
+}
+
+function ToolEndToEnd({ usage, version, sources }: { usage: Usage; version: Version; sources: Source[] }) {
+    const [mode, setMode] = useState<Mode>('sous');
+    const [filter, setFilter] = useState('');
+    const [fiche, setFiche] = useState(false);
+    const [menu, setMenu] = useState(false);
+    const [exporting, setExporting] = useState<string | null>(null);
+    const [exportError, setExportError] = useState<string | null>(null);
+
+    const concerned = useMemo(() => sources.filter(s => toolSteps(s.rows, usage.name).length), [sources, usage.name]);
+    const fq = filter.trim().toLocaleLowerCase('fr');
+    const listed = concerned.filter(s => !fq || `${s.ref} ${s.title}`.toLocaleLowerCase('fr').includes(fq));
+    const label = version === 'asis' ? 'AS IS' : 'TO BE';
+
+    const exportAs = async (kind: 'word' | 'xlsx') => {
+        setMenu(false); setExportError(null); setExporting('Préparation…');
+        try {
+            const d = await buildDossier(usage.name, label, concerned);
+            await downloadDossier(kind, d, (done, total) => setExporting(done < total ? `Logigrammes ${done + 1}/${total}…` : 'Mise en page…'));
+        } catch (e: any) {
+            setExportError(e.message || 'Le dossier n’a pas pu être produit.');
+        } finally {
+            setExporting(null);
+        }
+    };
+
+    return (
+        <div className="px-6 pb-6 pt-4 space-y-4">
+            <header className="flex items-start gap-4 flex-wrap">
+                <div className="flex-1 min-w-0">
+                    <h2 className="text-lg font-bold text-gray-900 flex items-center gap-2">
+                        <span className="w-3 h-3 rounded-full" style={{ backgroundColor: colorOf(usage) }} />{usage.name}
+                    </h2>
+                    <p className="text-xs text-gray-500">{label}, {plural(concerned.length, 'procédure')}, {plural(usage.steps, 'étape')}. Les autres applicatifs d&apos;une étape sont indiqués sous elle.</p>
+                </div>
+                <div className="inline-flex rounded-lg border border-gray-200 bg-white p-0.5 text-xs font-medium" role="group" aria-label="Affichage">
+                    {([['sous', 'Ses étapes'], ['complet', 'Procédures complètes']] as const).map(([m, l]) => (
+                        <button key={m} type="button" onClick={() => setMode(m)} aria-pressed={mode === m}
+                            className={`px-2.5 py-1 rounded-md ${mode === m ? 'bg-gray-900 text-white' : 'text-gray-600 hover:text-gray-900'}`}>{l}</button>
+                    ))}
+                </div>
+                <button type="button" onClick={() => setFiche(true)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-gray-700 bg-white border border-gray-200 rounded-lg hover:bg-gray-50">
+                    <Settings2 className="w-3.5 h-3.5" />Fiche applicatif
+                </button>
+                <div className="relative">
+                    <button type="button" onClick={() => setMenu(m => !m)} disabled={!!exporting || !concerned.length}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#0B6E80] hover:bg-[#095a69] rounded-lg disabled:opacity-60">
+                        {exporting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
+                        {exporting ?? 'Télécharger le dossier'}<ChevronDown className="w-3 h-3" />
+                    </button>
+                    {menu && (
+                        <div className="absolute right-0 mt-1 w-72 bg-white border border-gray-200 rounded-lg shadow-lg z-20 py-1">
+                            <button type="button" onClick={() => exportAs('word')} className="w-full text-left px-3 py-2 hover:bg-gray-50">
+                                <span className="block text-sm text-gray-800">Dossier Word</span>
+                                <span className="block text-[11px] text-gray-500">Sous-logigrammes, étapes détaillées, règles de gestion</span>
+                            </button>
+                            <button type="button" onClick={() => exportAs('xlsx')} className="w-full text-left px-3 py-2 hover:bg-gray-50">
+                                <span className="block text-sm text-gray-800">Dossier Excel</span>
+                                <span className="block text-[11px] text-gray-500">Synthèse, étapes, règles de gestion, une feuille chacune</span>
+                            </button>
+                        </div>
+                    )}
+                </div>
+            </header>
+            {exportError && <p className="text-sm text-red-700 flex items-center gap-1.5"><AlertCircle className="w-4 h-4" />{exportError}</p>}
+
+            {concerned.length > 4 && (
+                <div className="relative max-w-sm">
+                    <Search className="w-3.5 h-3.5 text-gray-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                    <input value={filter} onChange={e => setFilter(e.target.value)} placeholder="Filtrer les procédures"
+                        className="w-full pl-8 pr-2 py-1.5 text-sm border border-gray-200 rounded-lg bg-white" />
+                </div>
+            )}
+
+            <div className="space-y-4">
+                {listed.map(s => <ProcedureCard key={s.id} source={s} tool={usage.name} mode={mode} />)}
+                {!listed.length && <p className="text-sm text-gray-400 py-8 text-center">{fq ? 'Aucune procédure ne correspond.' : `Aucune procédure ${label} n’utilise cet applicatif.`}</p>}
             </div>
 
-            {/* Contenu */}
-            {toolUsages.length === 0 ? (
-                <div className="flex-1 flex items-center justify-center text-gray-400">
-                    <div className="text-center">
-                        <Wrench className="w-12 h-12 mx-auto mb-3 opacity-20" />
-                        <p className="font-medium">Aucun applicatif détecté</p>
-                        <p className="text-sm mt-1">Les applicatifs sont extraits automatiquement des procédures formalisées.</p>
-                    </div>
+            {fiche && <ToolDetailPanel toolName={usage.name} onClose={() => setFiche(false)} />}
+        </div>
+    );
+}
+
+/** Hauteur du cadre d'après les bornes du dessin (le logigramme est cadré à la largeur, zoom 1 au plus) :
+ *  un sous-logigramme court ne laisse pas de vide, un long défile dans son cadre au-delà de `max`. */
+function diagramHeight(xml: string, max: number): number {
+    let top = Infinity, bottom = -Infinity;
+    for (const m of xml.matchAll(/<dc:Bounds[^>]*\by="(-?[\d.]+)"[^>]*\bheight="([\d.]+)"/g)) {
+        const y = Number(m[1]), h = Number(m[2]);
+        top = Math.min(top, y); bottom = Math.max(bottom, y + h);
+    }
+    return Number.isFinite(top) ? Math.max(240, Math.min(max, Math.round(bottom - top + 48))) : 400;
+}
+
+/** Monte son contenu quand il approche de l'écran : des dizaines de logigrammes ne se dessinent pas d'un coup. */
+function WhenVisible({ height, children }: { height: number; children: React.ReactNode }) {
+    const ref = useRef<HTMLDivElement>(null);
+    const [seen, setSeen] = useState(false);
+    useEffect(() => {
+        const el = ref.current;
+        if (!el || seen) return;
+        const io = new IntersectionObserver(([e]) => { if (e.isIntersecting) { setSeen(true); io.disconnect(); } }, { rootMargin: '400px' });
+        io.observe(el);
+        return () => io.disconnect();
+    }, [seen]);
+    return <div ref={ref} style={{ height }}>{seen ? children : null}</div>;
+}
+
+function ProcedureCard({ source, tool, mode }: { source: Source; tool: string; mode: Mode }) {
+    const router = useRouter();
+    const [step, setStep] = useState<string | null>(null);
+    const [rulesOpen, setRulesOpen] = useState(false);
+    const steps = useMemo(() => toolSteps(source.rows, tool), [source.rows, tool]);
+    const sub = useMemo(() => toolSubWorkflow(source.rows, tool), [source.rows, tool]);
+    const xml = useMemo(() => {
+        try { return mode === 'sous' ? generateBPMNSimple(sub, source.title) : (String(source.enrichments.__bpmn_xml__ || '') || generateBPMNSimple(source.rows, source.title)); }
+        catch { return ''; }
+    }, [mode, sub, source]);
+    const rules = useMemo(() => rulesCiting((source.metadata || {}).regles_gestion, tool), [source.metadata, tool]);
+    const actors = [...new Set(steps.map(r => r.acteur).filter(Boolean))];
+    const row = step ? source.rows.find(r => String(r.id) === step) : null;
+    const height = diagramHeight(xml, mode === 'sous' ? 720 : 560);
+
+    return (
+        <section className="bg-white border border-gray-200 rounded-xl overflow-hidden" aria-label={source.title}>
+            <header className="px-4 py-2.5 border-b border-gray-100 flex items-center gap-3">
+                <div className="flex-1 min-w-0">
+                    <h3 className="text-sm font-semibold text-gray-900 truncate">{source.ref && <span className="text-gray-400 font-medium mr-1.5">{source.ref}</span>}{source.title}</h3>
+                    <p className="text-[11px] text-gray-500 truncate">{plural(steps.length, 'étape')}{actors.length ? `, ${actors.join(', ')}` : ''}</p>
                 </div>
-            ) : (
-                <div className="flex-1 overflow-auto min-h-0">
-                    {view === 'matrice' && (
-                        <MatriceView
-                            toolUsages={toolUsages}
-                            procedures={procedures}
-                            onSelectTool={handleSelectTool}
-                        />
-                    )}
-                    {view === 'liaisons' && (
-                        <GrapheLiaisons procedures={procedures} />
-                    )}
-                    {view === 'graphe' && (
-                        <GrapheApplicatifs procedures={procedures} onOpenProcedure={handleOpenStudio} />
-                    )}
-                    {view === 'detail' && (
-                        <DetailView
-                            toolUsages={toolUsages}
-                            selectedOutil={selectedOutil}
-                            onSelectTool={setSelectedOutil}
-                            onClearTool={() => setSelectedOutil(null)}
-                            onOpenStudio={handleOpenStudio}
-                        />
+                <button type="button" onClick={() => router.push(editorHref(source.procId))}
+                    className="inline-flex items-center gap-1 text-xs text-gray-500 hover:text-[#0B6E80]" title="Ouvrir la procédure dans l’éditeur">
+                    <ExternalLink className="w-3.5 h-3.5" />Ouvrir
+                </button>
+            </header>
+            <div className="flex min-h-0">
+                <div className="flex-1 min-w-0 bg-gray-50/40">
+                    <WhenVisible height={height}>
+                        {xml ? <StepLinkedDiagram xml={xml} selectedIds={step ? [step] : []} emphasisIds={mode === 'complet' ? steps.map(r => String(r.id)) : []}
+                            onSelect={id => setStep(id && id !== SUB_START && id !== SUB_END && source.rows.some(r => String(r.id) === id) ? id : null)} />
+                            : <p className="p-6 text-sm text-gray-400">Logigramme indisponible.</p>}
+                    </WhenVisible>
+                </div>
+                <aside className="w-80 shrink-0 border-l border-gray-100 p-4 overflow-y-auto" style={{ maxHeight: height }}>
+                    {row ? <StepDetail row={row} enrichment={source.enrichments[String(row.id)]} tool={tool} />
+                        : <p className="text-xs text-gray-400">Cliquez une étape du logigramme pour voir sa description, son déclencheur et ses écrans.</p>}
+                </aside>
+            </div>
+            {rules.length > 0 && (
+                <div className="border-t border-gray-100">
+                    <button type="button" onClick={() => setRulesOpen(o => !o)} aria-expanded={rulesOpen}
+                        className="w-full px-4 py-2 text-left text-xs font-semibold text-gray-600 hover:bg-gray-50 flex items-center gap-1.5">
+                        <ChevronDown className={`w-3.5 h-3.5 transition-transform ${rulesOpen ? '' : '-rotate-90'}`} />
+                        {plural(rules.length, 'règle')} de gestion cite{rules.length > 1 ? 'nt' : ''} {tool}
+                    </button>
+                    {rulesOpen && (
+                        <ul className="px-9 pb-3 space-y-1 list-disc text-xs text-gray-700">
+                            {rules.map((r, i) => <li key={i}>{r}</li>)}
+                        </ul>
                     )}
                 </div>
             )}
+        </section>
+    );
+}
+
+function StepDetail({ row, enrichment, tool }: { row: Table1Row; enrichment?: TaskEnrichment; tool: string }) {
+    const e = enrichment || ({} as TaskEnrichment);
+    return (
+        <div className="space-y-3 text-sm">
+            <div>
+                <p className="text-[11px] text-gray-400">Étape {row.id}</p>
+                <p className="font-semibold text-gray-900">{row.étape}</p>
+                <p className="text-xs text-gray-500">{row.acteur}{row.département && row.département !== row.acteur ? ` (${row.département})` : ''}</p>
+            </div>
+            <ToolChips names={splitToolNames(row.outil)} max={4} />
+            <Field label="Description">{e.descriptif ? <p className="whitespace-pre-line text-gray-700 text-xs leading-relaxed">{e.descriptif}</p> : null}</Field>
+            <Field label="Déclencheur">{e.declencheur ? <p className="text-xs text-gray-700">{e.declencheur}</p> : null}</Field>
+            {row.condition && <Field label="Condition"><p className="text-xs text-gray-700">{row.condition}</p></Field>}
+            <Field label="Écrans">{e.ecrans?.length ? <StepScreensPicker toolName={row.outil} value={e.ecrans} readOnly /> : null}</Field>
+            <p className="text-[11px] text-gray-400">Les autres étapes de {tool} sont dans le même logigramme.</p>
+        </div>
+    );
+}
+
+function Field({ label, children }: { label: string; children: React.ReactNode }) {
+    return (
+        <div>
+            <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-400 mb-0.5">{label}</p>
+            {children ?? <p className="text-xs text-gray-400 italic">Non renseigné</p>}
         </div>
     );
 }

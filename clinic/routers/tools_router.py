@@ -186,6 +186,114 @@ def attach_names(tool_id: str, body: ToolAttach, request: Request):
     return {"success": True, "tool": tool, "procedures_updated": renamed}
 
 
+# ─── Dossier applicatif (Word) : le bout en bout d'un applicatif dans les procédures ──
+
+class DossierStep(BaseModel):
+    id: str
+    etape: str = ""
+    acteur: str = ""
+    departement: str = ""
+    applicatifs: str = ""
+    description: str = ""
+    declencheur: str = ""
+    ecrans: List[str] = []
+
+
+class DossierProcedure(BaseModel):
+    title: str
+    ref: str = ""
+    image: Optional[str] = None  # PNG en data URL : le sous-logigramme
+    steps: List[DossierStep] = []
+    regles: List[str] = []
+
+
+class DossierBody(BaseModel):
+    tool: str
+    version: str = "AS IS"
+    procedures: List[DossierProcedure]
+
+
+@router.post("/dossier-word")
+def dossier_word(body: DossierBody):
+    """Document Word du bout en bout d'un applicatif : synthèse, puis pour chaque procédure son sous-logigramme
+    (étapes de l'applicatif seulement), ses étapes détaillées et les règles de gestion qui le citent.
+    Tout vient des procédures : aucune intelligence artificielle."""
+    import base64
+    import io
+    from datetime import date
+    from docx import Document
+    from docx.enum.table import WD_TABLE_ALIGNMENT
+    from docx.shared import Cm, Pt, RGBColor
+    from fastapi.responses import Response
+
+    PETROLE = RGBColor(0x0B, 0x6E, 0x80)
+    doc = Document()
+    for s in doc.sections:
+        s.left_margin = s.right_margin = Cm(2)
+    doc.styles["Normal"].font.name = "Calibri"
+    doc.styles["Normal"].font.size = Pt(10)
+
+    def table(headers, rows, widths):
+        t = doc.add_table(rows=1, cols=len(headers))
+        t.style = "Table Grid"
+        t.alignment = WD_TABLE_ALIGNMENT.CENTER
+        for i, h in enumerate(headers):
+            cell = t.rows[0].cells[i]
+            cell.text = ""
+            run = cell.paragraphs[0].add_run(h)
+            run.bold = True
+            run.font.size = Pt(9)
+        for r in rows:
+            cells = t.add_row().cells
+            for i, v in enumerate(r):
+                cells[i].text = ""
+                cells[i].paragraphs[0].add_run(str(v or "")).font.size = Pt(9)
+        for row in t.rows:
+            for i, w in enumerate(widths):
+                row.cells[i].width = Cm(w)
+        return t
+
+    n_steps = sum(len(p.steps) for p in body.procedures)
+    title = doc.add_heading(f"Dossier applicatif : {body.tool}", 0)
+    for r in title.runs:
+        r.font.color.rgb = PETROLE
+    doc.add_paragraph(f"Processus {body.version}, {len(body.procedures)} procédure{'s' if len(body.procedures) > 1 else ''}, "
+                      f"{n_steps} étape{'s' if n_steps > 1 else ''} utilisant l'applicatif. Édité le {date.today().strftime('%d/%m/%Y')}.")
+
+    doc.add_heading("Synthèse", 1)
+    table(["Procédure", "Réf.", "Étapes", "Acteurs"],
+          [[p.title, p.ref, len(p.steps), ", ".join(sorted({s.acteur for s in p.steps if s.acteur}))] for p in body.procedures],
+          [7.5, 2.5, 1.5, 5.5])
+
+    for p in body.procedures:
+        doc.add_page_break()
+        h = doc.add_heading(f"{p.ref} {p.title}".strip(), 1)
+        for r in h.runs:
+            r.font.color.rgb = PETROLE
+        if p.image and "," in p.image:
+            try:
+                doc.add_picture(io.BytesIO(base64.b64decode(p.image.split(",", 1)[1])), width=Cm(17))
+            except Exception:
+                doc.add_paragraph("(logigramme indisponible)")
+        doc.add_heading("Étapes", 2)
+        table(["N°", "Étape", "Acteur", "Applicatifs", "Description"],
+              [[s.id, s.etape + (f"\nDéclencheur : {s.declencheur}" if s.declencheur else "")
+                + (f"\nÉcrans : {', '.join(s.ecrans)}" if s.ecrans else ""),
+                s.acteur + (f" ({s.departement})" if s.departement and s.departement != s.acteur else ""),
+                s.applicatifs, s.description] for s in p.steps],
+              [1, 4.5, 3, 2.5, 6])
+        if p.regles:
+            doc.add_heading(f"Règles de gestion qui citent {body.tool}", 2)
+            for rule in p.regles:
+                doc.add_paragraph(rule, style="List Bullet")
+
+    buf = io.BytesIO()
+    doc.save(buf)
+    name = "".join(c if (c.isascii() and c.isalnum()) or c in " -_+" else " " for c in body.tool).strip() or "applicatif"
+    return Response(buf.getvalue(), media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    headers={"Content-Disposition": f'attachment; filename="Dossier {name}.docx"'})
+
+
 @router.get("/{tool_id}")
 def get_tool(tool_id: str):
     db = get_supabase()

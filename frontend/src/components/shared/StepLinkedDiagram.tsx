@@ -24,12 +24,14 @@ const StepLinkedDiagram = forwardRef<StepLinkedDiagramHandle, {
     selectedIds?: string[];
     /** étapes en défaillance : badge « ! » ambre, visible même quand l'étape est sélectionnée */
     markedIds?: string[];
+    /** étapes à faire ressortir (celles d'un applicatif dans la procédure complète) : fond pétrole clair */
+    emphasisIds?: string[];
     onSelect?: (stepId: string | null) => void;
     /** différences AS IS / TO BE : étape nouvelle, modifiée ou supprimée */
     diff?: Record<string, 'nouvelle' | 'modifiee' | 'supprimee'>;
     /** clic sur un applicatif (Vue IT) : son nom et la position du clic, pour ouvrir sa fiche à côté */
     onToolClick?: (name: string, x: number, y: number) => void;
-}>(({ xml, selectedIds = [], markedIds = [], onSelect, diff, onToolClick }, ref) => {
+}>(({ xml, selectedIds = [], markedIds = [], emphasisIds = [], onSelect, diff, onToolClick }, ref) => {
     const host = useRef<HTMLDivElement>(null);
     const viewerRef = useRef<any>(null);
     const onSelectRef = useRef(onSelect);
@@ -102,10 +104,10 @@ const StepLinkedDiagram = forwardRef<StepLinkedDiagramHandle, {
     // sélection et marques : mises en évidence, et l'étape sélectionnée amenée à l'écran.
     // Les dernières valeurs sont lues par référence : les marques sont posées à la fin du chargement
     // (sinon un logigramme qui arrive après ses marques resterait sans couleur jusqu'au prochain clic)
-    const marksRef = useRef({ selectedIds, markedIds, diff });
-    marksRef.current = { selectedIds, markedIds, diff };
+    const marksRef = useRef({ selectedIds, markedIds, emphasisIds, diff });
+    marksRef.current = { selectedIds, markedIds, emphasisIds, diff };
     const applyMarks = () => {
-        const { selectedIds, markedIds, diff } = marksRef.current;
+        const { selectedIds, markedIds, emphasisIds, diff } = marksRef.current;
         const viewer = viewerRef.current;
         if (!viewer) return;
         const canvas = viewer.get('canvas');
@@ -118,6 +120,8 @@ const StepLinkedDiagram = forwardRef<StepLinkedDiagramHandle, {
             const id = stepIdOf(el.id);
             canvas.removeMarker(el.id, 'pm-step-selected');
             canvas.removeMarker(el.id, 'pm-step-marked');
+            canvas.removeMarker(el.id, 'pm-step-emphasis');
+            if (emphasisIds.includes(id)) canvas.addMarker(el.id, 'pm-step-emphasis');
             ['nouvelle', 'modifiee', 'supprimee'].forEach(k => canvas.removeMarker(el.id, `pm-diff-${k}`));
             if (diff?.[id]) canvas.addMarker(el.id, `pm-diff-${diff[id]}`);
             const selected = selectedIds.includes(id);
@@ -139,7 +143,7 @@ const StepLinkedDiagram = forwardRef<StepLinkedDiagramHandle, {
     };
     useEffect(() => {
         if (state === 'ready') applyMarks();
-    }, [state, selectedIds.join(','), markedIds.join(','), JSON.stringify(diff || {})]); // eslint-disable-line react-hooks/exhaustive-deps
+    }, [state, selectedIds.join(','), markedIds.join(','), emphasisIds.join(','), JSON.stringify(diff || {})]); // eslint-disable-line react-hooks/exhaustive-deps
 
     return (
         <div className="relative h-full w-full">
@@ -165,6 +169,8 @@ const StepLinkedDiagram = forwardRef<StepLinkedDiagramHandle, {
                 .djs-element.pm-step-marked .djs-visual > rect,
                 .djs-element.pm-step-marked .djs-visual > circle,
                 .djs-element.pm-step-marked .djs-visual > polygon { stroke: #B45309 !important; stroke-width: 2.5px !important; }
+                .djs-element.pm-step-emphasis:not(.pm-step-selected) .djs-visual > rect,
+                .djs-element.pm-step-emphasis:not(.pm-step-selected) .djs-visual > polygon { stroke: #0B6E80 !important; stroke-width: 2.5px !important; fill: #EEF7F8 !important; }
             `}</style>
         </div>
     );

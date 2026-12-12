@@ -245,9 +245,9 @@ export function parseWorkflowFromModeler(
         // Une étape peut utiliser plusieurs applicatifs : une forme qui en cite plusieurs (« DOCKFLOW, E-trade »),
         // ou plusieurs formes reliées à la même tâche, tout est gardé, sans doublon.
         const toolList: string[] = [];
-        for (const t of tools) for (const n of t.split(/s*[,;]s*/)) {
-            const k = n.trim().replace(/s+/g, ' ').toLowerCase();
-            if (k && !toolList.some(x => x.trim().replace(/s+/g, ' ').toLowerCase() === k)) toolList.push(n.trim());
+        for (const t of tools) for (const n of t.split(/\s*[,;]\s*/)) {
+            const k = n.trim().replace(/\s+/g, ' ').toLowerCase();
+            if (k && !toolList.some(x => x.trim().replace(/\s+/g, ' ').toLowerCase() === k)) toolList.push(n.trim());
         }
         // Limite connue, assumée : si un outil existait déjà sur cette ligne et
         // qu'aucune association Tool_ n'est trouvée sur le canevas (lien supprimé à la

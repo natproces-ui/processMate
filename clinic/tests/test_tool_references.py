@@ -198,3 +198,22 @@ class PromptTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DossierWordTest(unittest.TestCase):
+    def test_document_produit(self):
+        import base64, io
+        from docx import Document
+        png = base64.b64encode(bytes.fromhex(
+            "89504e470d0a1a0a0000000d4948445200000001000000010806000000"
+            "1f15c4890000000d49444154789c6360000002000100e221bc330000000049454e44ae426082")).decode()
+        body = r.DossierBody(tool="Nova Décision", procedures=[r.DossierProcedure(
+            title="Crédit documentaire import", ref="SP07-01", image="data:image/png;base64," + png,
+            steps=[r.DossierStep(id="2", etape="Saisir le crédit", acteur="Back-office", applicatifs="TI+, Swift Alliance",
+                                 description="Saisie dans TI+.", ecrans=["Saisie LC"])],
+            regles=["Toute ouverture est saisie dans TI+."])])
+        res = r.dossier_word(body)
+        self.assertIn("Dossier Nova D cision.docx", res.headers["content-disposition"])
+        text = "\n".join(p.text for p in Document(io.BytesIO(res.body)).paragraphs)
+        self.assertIn("Dossier applicatif : Nova Décision", text)
+        self.assertIn("Règles de gestion qui citent Nova Décision", text)

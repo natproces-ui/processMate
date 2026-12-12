@@ -28,7 +28,7 @@ export async function loadPmRenderModules(): Promise<{ laneHeaderModule: any; li
 
     // ── Plusieurs applicatifs sur une étape (« DOCKFLOW, E-trade ») ──
     // Le nom de la forme garde la liste entière (relue telle quelle) ; l'affichage en montre deux, puis « +N ».
-    const toolNames = (v: string) => v.split(/s*[,;]s*/).map(s => s.trim()).filter(Boolean);
+    const toolNames = (v: string) => v.split(/\s*[,;]\s*/).map(s => s.trim()).filter(Boolean);
     const shortToolLabel = (v: string) => { const n = toolNames(v); return n.length > 2 ? `${n.slice(0, 2).join(', ')} +${n.length - 2}` : n.join(', '); };
     const addTitle = (parent: SVGElement, full: string) => {
         if (toolNames(full).length < 2) return;

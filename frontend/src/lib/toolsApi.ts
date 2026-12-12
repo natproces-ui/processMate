@@ -109,7 +109,7 @@ export interface ToolInventory {
  *  Le « / » n'est pas un séparateur ici : des noms du référentiel en contiennent (« Outil gel des avoirs / PPE »). */
 export function splitToolNames(value: string | null | undefined): string[] {
   const seen = new Set<string>();
-  return (value ?? '').split(/s*[,;]s*/).map(s => s.trim()).filter(s => {
+  return (value ?? '').split(/\s*[,;]\s*/).map(s => s.trim()).filter(s => {
     const k = normToolName(s);
     if (!k || seen.has(k)) return false;
     seen.add(k); return true;
