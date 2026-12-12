@@ -32,6 +32,8 @@ interface BpmnEditorProps {
     onStepHover?: (stepId: string | null, rect: DOMRect | null) => void;
     /** Palette d'outils affichée (le Studio la masque tant qu'on ne clique pas sur « Outils ») */
     paletteOpen?: boolean;
+    /** Lecture : on se déplace et on zoome, rien ne se modifie (ni palette, ni menu de forme, ni déplacement) */
+    readOnly?: boolean;
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -93,12 +95,15 @@ const BpmnEditor = forwardRef<BpmnEditorHandle, BpmnEditorProps>(({
     highlightStepIds,
     onStepHover,
     paletteOpen = true,
+    readOnly = false,
 }, ref) => {
     const containerRef = useRef<HTMLDivElement>(null);
     const modelerRef = useRef<any>(null);
     const [loading, setLoading] = useState(true);
     const changeTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
     // Gardé dans une ref : le modeler n'est créé qu'une fois, le callback peut changer
+    const readOnlyRef = useRef(readOnly);
+    readOnlyRef.current = readOnly;
     const onStepHoverRef = useRef(onStepHover);
     onStepHoverRef.current = onStepHover;
     useEffect(() => {
@@ -371,6 +376,22 @@ const BpmnEditor = forwardRef<BpmnEditorHandle, BpmnEditorProps>(({
 
                 // Écoute changements
                 const eventBus = modeler.get('eventBus') as any;
+
+                // ── Lecture : un appui sur le diagramme le fait glisser (au lieu de déplacer une forme), le
+                //    double-clic n'édite pas de libellé, le clavier ne supprime rien ──
+                const canvasSvc = modeler.get('canvas') as any;
+                eventBus.on('element.mousedown', 2000, (e: any) => {
+                    if (!readOnlyRef.current) return;
+                    const oe = e.originalEvent as MouseEvent | undefined;
+                    if (!oe || oe.button !== 0) return false;
+                    let last = { x: oe.clientX, y: oe.clientY };
+                    const move = (m: MouseEvent) => { canvasSvc.scroll({ dx: m.clientX - last.x, dy: m.clientY - last.y }); last = { x: m.clientX, y: m.clientY }; };
+                    const up = () => { document.removeEventListener('mousemove', move); document.removeEventListener('mouseup', up); };
+                    document.addEventListener('mousemove', move);
+                    document.addEventListener('mouseup', up);
+                    return false;
+                });
+                eventBus.on(['element.dblclick', 'keyboard.keydown'], 2000, () => (readOnlyRef.current ? false : undefined));
                 const CHANGE_EVENTS = [
                     'elements.changed', 'element.updateLabel',
                     'connection.reconnect', 'shape.move.end',
@@ -511,6 +532,11 @@ const BpmnEditor = forwardRef<BpmnEditorHandle, BpmnEditorProps>(({
         } catch { /* diagramme en cours de chargement */ }
     }
 
+    useEffect(() => {
+        if (!readOnly) return;
+        try { modelerRef.current?.get('selection')?.select(null); } catch { /* pas encore prêt */ }
+    }, [readOnly]);
+
     useImperativeHandle(ref, () => ({
         saveXml: async () => {
             if (!modelerRef.current) return null;
@@ -546,7 +572,7 @@ const BpmnEditor = forwardRef<BpmnEditorHandle, BpmnEditorProps>(({
     }));
 
     return (
-        <div className={`relative w-full h-full bg-white ${paletteOpen ? '' : 'pm-palette-hidden'}`}>
+        <div className={`relative w-full h-full bg-white ${readOnly ? 'pm-readonly pm-palette-hidden' : paletteOpen ? '' : 'pm-palette-hidden'}`}>
             {loading && (
                 <div className="absolute inset-0 bg-white flex items-center justify-center z-10">
                     <div className="flex flex-col items-center gap-3">
@@ -560,13 +586,13 @@ const BpmnEditor = forwardRef<BpmnEditorHandle, BpmnEditorProps>(({
                 ref={containerRef}
                 className="w-full h-full"
                 onDragOver={(e) => {
-                    if (e.dataTransfer.types.includes('processmate/tool')) {
+                    if (!readOnly && e.dataTransfer.types.includes('processmate/tool')) {
                         e.preventDefault();
                         e.dataTransfer.dropEffect = 'copy';
                     }
                 }}
                 onDrop={async (e) => {
-                    if (!e.dataTransfer.types.includes('processmate/tool')) return;
+                    if (readOnly || !e.dataTransfer.types.includes('processmate/tool')) return;
                     e.preventDefault();
 
                     const modeler = modelerRef.current;
@@ -635,6 +661,8 @@ const BpmnEditor = forwardRef<BpmnEditorHandle, BpmnEditorProps>(({
 
                 /* ── Palette : masquable, jamais plus haute que le diagramme ── */
                 .pm-palette-hidden .djs-palette { display: none; }
+                .pm-readonly .djs-context-pad, .pm-readonly .djs-popup { display: none !important; }
+                .pm-readonly .djs-element .djs-hit { cursor: grab !important; }
                 .djs-palette { max-height: calc(100% - 40px); overflow-y: auto; overflow-x: hidden; }
 
                 /* ── Palette : groupe ProcessMate (icônes bpmn-js standard) ── */

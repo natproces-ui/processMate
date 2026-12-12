@@ -27,7 +27,7 @@ import { LiveBpmn, LiveHeader, LiveTable } from './LiveProcedurePreview';
 import {
     AlertCircle, CheckCircle, Info, ChevronDown, ChevronUp,
     X, Download, Save, Loader2, Plus, ArrowLeft, Send, Code, RotateCw, Wrench, PenLine,
-    PanelLeftOpen, Table2, Workflow, FileText, ZoomIn, ZoomOut, Scan, Minimize2, MoreHorizontal, Shapes, History,
+    PanelLeftOpen, Table2, Workflow, FileText, ZoomIn, ZoomOut, Scan, Minimize2, MoreHorizontal, History, Edit2, Check,
     PanelLeftClose, PanelRightClose, PanelRightOpen, Expand, Shrink, Layers, Trash2, Undo2, Redo2, Columns2, Target,
 } from 'lucide-react';
 import { API_CONFIG } from '@/lib/api-config';
@@ -156,6 +156,7 @@ export default function SttPanel({ workflowId, onBack, currentActorId, fromClini
     const [revisionOpen, setRevisionOpen] = useState(false);
     const [revisionCount, setRevisionCount] = useState(0);
     const [editorFullscreen, setEditorFullscreen] = useState(false);
+    /** logigramme en modification (palette, déplacements) ; il s'ouvre toujours en lecture */
     const [paletteOpen, setPaletteOpen] = useState(false);
     // Mise en page : vue de la procédure, assistant repliable et redimensionnable (mémorisés)
     const [view, setView] = useState<'ensemble' | 'analyse' | 'table' | 'bpmn' | 'fiche'>(initialView && initialView !== 'it' ? initialView : initialView === 'it' ? 'bpmn' : 'ensemble');
@@ -225,7 +226,6 @@ export default function SttPanel({ workflowId, onBack, currentActorId, fromClini
         try {
             const saved = JSON.parse(localStorage.getItem(LAYOUT_KEY) || '{}');
             if (typeof saved.chatOpen === 'boolean') setChatOpen(saved.chatOpen);
-            if (typeof saved.paletteOpen === 'boolean') setPaletteOpen(saved.paletteOpen);
             if (typeof saved.chatWidth === 'number') setChatWidth(Math.min(960, Math.max(320, saved.chatWidth)));
             if (typeof saved.procOpen === 'boolean') setProcOpen(saved.procOpen);
         } catch { /* préférence facultative */ }
@@ -246,7 +246,8 @@ export default function SttPanel({ workflowId, onBack, currentActorId, fromClini
         setProcOpen(open);
         if (!open) { setChatOpen(true); saveLayout({ procOpen: false, chatOpen: true }); } else saveLayout({ procOpen: true });
     };
-    const togglePalette = () => { setPaletteOpen(o => { saveLayout({ paletteOpen: !o }); return !o; }); };
+    const togglePalette = () => setPaletteOpen(o => !o);
+    useEffect(() => { if (view !== 'bpmn') setPaletteOpen(false); }, [view]);
     const startChatResize = (e: React.MouseEvent) => {
         e.preventDefault();
         // la procédure garde toujours au moins 480 px : la largeur du chat est bornée par la place disponible
@@ -1339,9 +1340,11 @@ export default function SttPanel({ workflowId, onBack, currentActorId, fromClini
             title={viewMode === 'outillage' ? 'Image de la Vue IT (PNG), à coller dans un document' : 'Image du logigramme (PNG), à coller dans un document ou une présentation'}>
             {exporting === 'png' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}Image</button>);
     if (onDiagram && viewMode === 'metier' && activeBpmnXml) viewCommands.push(
-        <button key="palette" type="button" onClick={togglePalette} aria-pressed={paletteOpen}
-            title={paletteOpen ? 'Masquer la palette d’outils' : 'Ajouter des tâches, décisions et flux sur le logigramme'}
-            className={`${cmd} ${paletteOpen ? '!bg-neutral-900 !text-white' : ''}`}><Shapes className="w-3.5 h-3.5" />Palette d’outils</button>);
+        paletteOpen
+            ? <button key="palette" type="button" onClick={togglePalette} title="Repasser en lecture ; les modifications restent à enregistrer"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-petrole bg-petrole-tint px-2 py-1 text-xs font-medium text-petrole"><Check className="w-3.5 h-3.5" />Terminer la modification</button>
+            : <button key="palette" type="button" onClick={togglePalette} title="Ajouter, déplacer ou supprimer des éléments du logigramme"
+                className={cmd}><Edit2 className="w-3.5 h-3.5" />Modifier le logigramme</button>);
     if (hasDiagram && onDiagram) viewCommands.push(
         <span key="zoom" className="inline-flex items-center">
             <button type="button" className={cmd} onClick={() => zoom('out')} title="Dézoomer" aria-label="Dézoomer"><ZoomOut className="w-4 h-4" /></button>
@@ -2049,8 +2052,8 @@ export default function SttPanel({ workflowId, onBack, currentActorId, fromClini
                                     <div className="flex flex-1 min-h-0">
                                         <div className="flex-1 min-w-0">
                                             {instances.length > 0
-                                                ? <BpmnEditor key={`proc-${activeInst?.process_id ?? activeTab}`} ref={el => { editorRefs.current[activeTab] = el; }} initialXml={activeBpmnXml} onChange={xml => { if (viewMode === 'metier') setInstances(prev => prev.map((inst, i) => i === activeTab ? { ...inst, bpmnXml: xml } : inst)); }} onError={showError} onReady={() => { }} onModelerReady={m => { modelerRef.current = m; }} highlightStepIds={Array.from(recentAiChangedStepIds)} onStepHover={(id, rect) => setHoveredStep(id && rect ? { id, rect } : null)} paletteOpen={paletteOpen} />
-                                                : <BpmnEditor key="single" ref={editorRef} initialXml={activeBpmnXml} onChange={xml => { if (viewMode === 'metier') setBpmnXml(xml); }} onError={showError} onReady={() => { }} onModelerReady={m => { modelerRef.current = m; }} highlightStepIds={Array.from(recentAiChangedStepIds)} onStepHover={(id, rect) => setHoveredStep(id && rect ? { id, rect } : null)} paletteOpen={paletteOpen} />
+                                                ? <BpmnEditor key={`proc-${activeInst?.process_id ?? activeTab}`} ref={el => { editorRefs.current[activeTab] = el; }} initialXml={activeBpmnXml} onChange={xml => { if (viewMode === 'metier') setInstances(prev => prev.map((inst, i) => i === activeTab ? { ...inst, bpmnXml: xml } : inst)); }} onError={showError} onReady={() => { }} onModelerReady={m => { modelerRef.current = m; }} highlightStepIds={Array.from(recentAiChangedStepIds)} onStepHover={(id, rect) => setHoveredStep(id && rect ? { id, rect } : null)} paletteOpen={paletteOpen} readOnly={!paletteOpen || viewMode !== 'metier'} />
+                                                : <BpmnEditor key="single" ref={editorRef} initialXml={activeBpmnXml} onChange={xml => { if (viewMode === 'metier') setBpmnXml(xml); }} onError={showError} onReady={() => { }} onModelerReady={m => { modelerRef.current = m; }} highlightStepIds={Array.from(recentAiChangedStepIds)} onStepHover={(id, rect) => setHoveredStep(id && rect ? { id, rect } : null)} paletteOpen={paletteOpen} readOnly={!paletteOpen || viewMode !== 'metier'} />
                                             }
                                         </div>
                                     </div>
