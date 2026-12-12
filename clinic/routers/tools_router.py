@@ -202,6 +202,7 @@ class DossierStep(BaseModel):
 class DossierProcedure(BaseModel):
     title: str
     ref: str = ""
+    objet: str = ""  # objet de la procédure, tel que rédigé dans sa fiche
     image: Optional[str] = None  # PNG en data URL : le sous-logigramme
     steps: List[DossierStep] = []
     regles: List[str] = []
@@ -272,98 +273,172 @@ def _plural(n: int, word: str) -> str:
 
 @router.post("/dossier-word")
 def dossier_word(body: DossierBody):
-    """Dossier Word du bout en bout d'un applicatif, prêt à remettre : page de garde, sommaire, synthèse chiffrée,
-    fiche de l'applicatif (écrans dessinés, champs, codes, règles, données), échanges avec les autres applicatifs,
-    puis chaque procédure avec son sous-logigramme et ses étapes. Tout vient des procédures et de la fiche :
-    aucune intelligence artificielle."""
+    """Dossier Word d'un applicatif, prêt à remettre. Il répond, dans l'ordre, aux questions qu'on se pose sur un
+    applicatif : à quoi il sert (où il intervient, ce qu'il permet de faire, avec qui il échange), avec quels écrans,
+    sur quel référentiel, par quelles interfaces, et dans quels parcours (sous-logigramme et déroulé par procédure).
+    Tout vient des procédures et de la fiche de l'applicatif : aucun texte inventé, aucune intelligence artificielle."""
+    from collections import defaultdict
+    from datetime import date
     from fastapi.responses import Response
     from processor.word_pro import ProDoc
 
     tool, procs = body.tool, body.procedures
-    n_steps = sum(len(p.steps) for p in procs)
-    actors = sorted({s.acteur for p in procs for s in p.steps if s.acteur})
     fiche = body.fiche or DossierFiche()
+    steps = [(p, s) for p in procs for s in p.steps]
+    n_steps = len(steps)
 
-    d = ProDoc(f"Dossier applicatif {tool}", f"Bout en bout dans les procédures {body.version}",
+    # étapes qui citent chaque écran (dans les procédures de ce dossier)
+    usages: dict = defaultdict(list)
+    for p, s in steps:
+        for name in s.ecrans:
+            usages[name].append((p, s))
+
+    d = ProDoc(tool, f"Fonctions, écrans et parcours dans les procédures {body.version}",
                header_label=f"Dossier applicatif {tool}, {body.version}")
-    facts = [("Applicatif", tool), ("Processus", body.version), ("Procédures", str(len(procs))), ("Étapes", str(n_steps))]
+    facts = [("Applicatif", tool), ("Processus", body.version), ("Procédures", str(len(procs))),
+             ("Étapes réalisées avec l'applicatif", str(n_steps))]
+    if fiche.ecrans:
+        facts.append(("Écrans décrits", str(len(fiche.ecrans))))
+    if body.echanges:
+        facts.append(("Applicatifs en relation", str(len(body.echanges))))
     if body.organisation:
         facts.insert(0, ("Organisation", body.organisation))
-    d.cover("Dossier applicatif", facts, "Document établi à partir des procédures formalisées et de la fiche de l'applicatif.")
+    facts.append(("Édité le", date.today().strftime("%d/%m/%Y")))
+    d.cover("Dossier applicatif", facts)
     d.toc()
 
-    # 1. Synthèse
-    d.h1("1. Synthèse")
-    d.key_figures([(str(len(procs)), "procédures"), (str(n_steps), "étapes"), (str(len(actors)), "acteurs"),
-                   (str(len(body.echanges)), "applicatifs en échange")])
-    d.para(f"{tool} intervient dans {_plural(len(procs), 'procédure')} {body.version}, sur {_plural(n_steps, 'étape')}. "
-           f"Le tableau ci-dessous situe chaque procédure ; la partie 4 détaille ses étapes et son sous-logigramme.")
-    d.table(["Procédure", "Réf.", "Étapes", "Acteurs"],
-            [[p.title, p.ref, len(p.steps), ", ".join(sorted({s.acteur for s in p.steps if s.acteur}))] for p in procs],
-            [7.4, 2.3, 1.5, 5.8], num_cols=(2,))
+    part = 0
 
-    # 2. Fiche de l'applicatif
-    if fiche.ecrans or fiche.codes or fiche.regles or fiche.donnees:
-        d.page_break()
-        d.h1("2. Fiche de l'applicatif")
-        d.muted("Écrans, codes, règles et données de l'applicatif, tels que décrits dans sa fiche.")
-        if fiche.ecrans:
-            d.h2(f"2.1 Écrans ({len(fiche.ecrans)})")
-            for e in fiche.ecrans:
-                d.h3(e.name)
-                if e.description:
-                    d.para(e.description).paragraph_format.keep_with_next = True
-                if e.image:
-                    d.figure(e.image, f"écran « {e.name} »", max_width_cm=17, max_height_cm=11, border=True)
-                if e.fields:
-                    d.table(["Champ", "Type", "Obligatoire", "Exemple"],
-                            [[f.name, _TYPES_CHAMP.get(f.field_type, f.field_type), "Oui" if f.required else "", f.example_value or ""] for f in e.fields],
-                            [6, 3, 2.5, 5.5])
-        if fiche.codes:
-            d.h2(f"2.2 Codes ({len(fiche.codes)})")
-            d.table(["Type", "Code", "Description"],
-                    [[_TYPES_CODE.get(c.type, c.type), c.name, c.description or ""] for c in fiche.codes], [2.6, 4.4, 10])
-        if fiche.regles:
-            d.h2(f"2.3 Règles de l'applicatif ({len(fiche.regles)})")
-            d.table(["Type", "Règle", "Description"],
-                    [[_TYPES_REGLE.get(r_.type, r_.type), r_.name, r_.description or ""] for r_ in fiche.regles], [2.4, 4.6, 10])
-        if fiche.donnees:
-            d.h2(f"2.4 Données ({len(fiche.donnees)})")
-            d.table(["Nature", "Donnée", "Description"],
-                    [[_NATURES.get(x.type, x.type), x.name, x.description or ""] for x in fiche.donnees], [2.4, 4.6, 10])
+    def partie(title: str) -> int:
+        nonlocal part
+        part += 1
+        d.h1(f"{part}. {title}")
+        return part
 
-    # 3. Échanges
+    # ── 1. Rôle de l'applicatif ────────────────────────────────────────────────
+    n = partie("Rôle de l'applicatif")
+    figures = [(str(len(procs)), _plural(len(procs), "procédure").split(" ", 1)[1]),
+               (str(n_steps), _plural(n_steps, "étape").split(" ", 1)[1])]
+    if fiche.ecrans:
+        figures.append((str(len(fiche.ecrans)), _plural(len(fiche.ecrans), "écran").split(" ", 1)[1]))
     if body.echanges:
-        d.page_break()
-        d.h1("3. Échanges avec les autres applicatifs")
-        d.para("Déduits de l'enchaînement des étapes : deux applicatifs sur une même étape, ou une étape de l'un "
-               "suivie d'une étape de l'autre (à travers les branchements).")
+        figures.append((str(len(body.echanges)), "applicatifs en relation" if len(body.echanges) > 1 else "applicatif en relation"))
+    d.key_figures(figures)
+
+    # 1.1 où il intervient : par service, avec ses acteurs
+    services: dict = defaultdict(lambda: {"acteurs": set(), "etapes": 0, "procs": set()})
+    for p, s in steps:
+        k = s.departement or s.acteur or "Non précisé"
+        services[k]["etapes"] += 1
+        services[k]["procs"].add(p.title)
+        if s.acteur and s.acteur != k:
+            services[k]["acteurs"].add(s.acteur)
+    d.h2(f"{n}.1 Où il intervient")
+    d.para(f"{tool} est utilisé dans {_plural(len(procs), 'procédure')} {body.version}, sur {_plural(n_steps, 'étape')}, "
+           f"par {_plural(len(services), 'service')}.")
+    d.table(["Service", "Acteurs", "Étapes", "Procédures"],
+            [[k, ", ".join(sorted(v["acteurs"])), v["etapes"], len(v["procs"])]
+             for k, v in sorted(services.items(), key=lambda kv: -kv[1]["etapes"])],
+            [5.2, 7.2, 2.2, 2.4], num_cols=(2, 3), bold_first=True)
+
+    # 1.2 ce qu'il permet de faire : ses fonctions (écrans), puis les opérations sans écran rattaché
+    d.h2(f"{n}.2 Ce qu'il permet de faire")
+    if fiche.ecrans:
+        d.table(["Fonction (écran)", "Ce qu'elle couvre", "Étapes"],
+                [[e.name, e.description or "", len(usages.get(e.name, [])) or ""] for e in fiche.ecrans],
+                [4.6, 10.4, 2], num_cols=(2,), bold_first=True)
+    ops: dict = defaultdict(set)
+    for p, s in steps:
+        if not s.ecrans:
+            ops[s.etape].add(p.title)
+    if ops:
+        if fiche.ecrans:
+            d.h3("Opérations sans écran rattaché")
+        d.table(["Opération réalisée avec l'applicatif", "Procédures"],
+                [[label, "\n".join(sorted(ps))] for label, ps in sorted(ops.items(), key=lambda kv: (-len(kv[1]), kv[0]))],
+                [8, 9], bold_first=True, size=9)
+
+    # 1.3 avec qui il échange
+    if body.echanges:
+        d.h2(f"{n}.3 Avec quels applicatifs")
+        top = sorted(body.echanges, key=lambda e: -(e.meme_etape + e.sortants + e.entrants))
+        d.para(f"{tool} partage des étapes ou s'enchaîne avec {_plural(len(top), 'applicatif')} : "
+               + ", ".join(e.applicatif for e in top) + ". La partie Interfaces en donne le détail.")
+
+    # ── 2. Fonctions et écrans ─────────────────────────────────────────────────
+    if fiche.ecrans:
+        n = partie("Fonctions et écrans")
+        for i, e in enumerate(fiche.ecrans, 1):
+            h = d.h2(f"{n}.{i} {e.name}")
+            h.paragraph_format.page_break_before = i > 1
+            if e.description:
+                d.para(e.description).paragraph_format.keep_with_next = True
+            if e.image:
+                d.figure(e.image, f"écran « {e.name} »", max_width_cm=17, max_height_cm=13, border=True)
+            u = usages.get(e.name, [])
+            if u:
+                d.h3("Étapes qui l'utilisent")
+                d.table(["Procédure", "Étape", "Acteur"], [[p.title, s.etape, s.acteur] for p, s in u], [6.5, 6.5, 4], size=9)
+            if e.fields:
+                d.h3("Champs")
+                d.table(["Champ", "Type", "Obligatoire", "Exemple"],
+                        [[f.name, _TYPES_CHAMP.get(f.field_type, f.field_type), "Oui" if f.required else "", f.example_value or ""] for f in e.fields],
+                        [5.6, 2.8, 2.4, 6.2], bold_first=True, size=9)
+
+    # ── 3. Référentiel ─────────────────────────────────────────────────────────
+    if fiche.codes or fiche.regles or fiche.donnees:
+        n = partie("Référentiel de l'applicatif")
+        k = 0
+        if fiche.codes:
+            k += 1; d.h2(f"{n}.{k} Codes")
+            d.table(["Type", "Code", "Description"],
+                    [[_TYPES_CODE.get(c.type, c.type), c.name, c.description or ""] for c in fiche.codes], [2.8, 4.2, 10], size=9)
+        if fiche.regles:
+            k += 1; d.h2(f"{n}.{k} Règles propres à l'applicatif")
+            d.table(["Type", "Règle", "Description"],
+                    [[_TYPES_REGLE.get(r_.type, r_.type), r_.name, r_.description or ""] for r_ in fiche.regles], [2.6, 4.6, 9.8], size=9)
+        if fiche.donnees:
+            k += 1; d.h2(f"{n}.{k} Données")
+            d.table(["Nature", "Donnée", "Description"],
+                    [[_NATURES.get(x.type, x.type), x.name, x.description or ""] for x in fiche.donnees], [2.6, 4.6, 9.8], size=9)
+
+    # ── 4. Interfaces ──────────────────────────────────────────────────────────
+    if body.echanges:
+        n = partie("Interfaces avec les autres applicatifs")
+        d.para("Relevées dans l'enchaînement des étapes : deux applicatifs sur une même étape, ou une étape de l'un "
+               "suivie d'une étape de l'autre.")
         d.table(["Applicatif", "Même étape", f"{tool} puis lui", f"Lui puis {tool}", "Procédures"],
                 [[e.applicatif, e.meme_etape, e.sortants, e.entrants, e.procedures] for e in body.echanges],
                 [5.6, 2.6, 3, 3, 2.8], num_cols=(1, 2, 3, 4), bold_first=True)
+        k = 0
         for e in body.echanges:
             if not e.details:
                 continue
-            d.h3(e.applicatif)
+            k += 1
+            d.h2(f"{n}.{k} {e.applicatif}")
             d.table(["Nature", "Procédure", "Étape", "Étape suivante"],
-                    [[x.nature, x.procedure, x.etape, x.suivante] for x in e.details], [3.4, 5, 4.3, 4.3], size=8.5)
+                    [[x.nature, x.procedure, x.etape, x.suivante] for x in e.details], [3.4, 5, 4.3, 4.3], size=9)
 
-    # 4. Procédures
-    d.page_break()
-    d.h1("4. Procédures")
-    for p in procs:
-        d.h2(f"{p.ref} {p.title}".strip())
+    # ── 5. Parcours dans les procédures ────────────────────────────────────────
+    n = partie("Parcours dans les procédures")
+    for i, p in enumerate(procs, 1):
+        h = d.h2(f"{n}.{i} {p.title}")
+        h.paragraph_format.page_break_before = i > 1
         p_actors = sorted({s.acteur for s in p.steps if s.acteur})
-        d.muted(f"{_plural(len(p.steps), 'étape')} avec {tool}" + (f" ; acteurs : {', '.join(p_actors)}" if p_actors else ""))
+        d.muted(", ".join(x for x in (f"Réf. {p.ref}" if p.ref else "", _plural(len(p.steps), "étape") + f" avec {tool}",
+                                       ("acteurs : " + ", ".join(p_actors)) if p_actors else "") if x))
+        if p.objet:
+            d.callout(p.objet)
         if p.image:
-            d.figure(p.image, f"{p.title}, étapes réalisées avec {tool}", max_height_cm=13)
+            d.figure(p.image, f"étapes de « {p.title} » réalisées avec {tool}", max_height_cm=12)
+        d.h3("Déroulé")
         d.table(["N°", "Étape", "Acteur", "Description"],
                 [[s.id,
                   s.etape
                   + (f"\nApplicatifs : {s.applicatifs}" if s.applicatifs and s.applicatifs.strip().lower() != tool.lower() else "")
                   + (f"\nDéclencheur : {s.declencheur}" if s.declencheur else "")
                   + (f"\nÉcrans : {', '.join(s.ecrans)}" if s.ecrans else ""),
-                  s.acteur + (f"\n({s.departement})" if s.departement and s.departement != s.acteur else ""),
+                  s.acteur + (f"\n{s.departement}" if s.departement and s.departement != s.acteur else ""),
                   s.description] for s in p.steps],
                 [1, 5, 3.4, 7.6], num_cols=(0,))
         if p.regles:

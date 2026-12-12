@@ -362,11 +362,11 @@ function ScreensSection({ toolId, screens, onReload }: {
         <div className="space-y-3">
             <div className="flex items-center justify-between">
                 <h4 className="text-sm font-bold text-gray-800 flex items-center gap-1.5">
-                    <Monitor className="w-4 h-4 text-blue-500" />Écrans ({screens.length})
+                    <Monitor className="w-4 h-4 text-gray-700" />Écrans ({screens.length})
                 </h4>
                 {!adding && (
                     <button type="button" onClick={() => setAdding(true)}
-                        className="flex items-center gap-1 text-xs text-blue-600 hover:text-blue-800 font-medium">
+                        className="flex items-center gap-1 text-xs text-petrole hover:text-petrole/80 font-medium">
                         <Plus className="w-3.5 h-3.5" />Ajouter un écran
                     </button>
                 )}
@@ -527,8 +527,8 @@ function ScreenCard({ screen, usages, onReload }: {
                         <thead>
                             <tr className="text-left text-gray-400 uppercase tracking-wide">
                                 <th className="pb-1 font-semibold">Champ</th>
-                                <th className="pb-1 font-semibold w-20">Type</th>
-                                <th className="pb-1 font-semibold w-16">Obligatoire</th>
+                                <th className="pb-1 pr-4 font-semibold w-24">Type</th>
+                                <th className="pb-1 pr-4 font-semibold w-28">Obligatoire</th>
                                 <th className="pb-1 font-semibold">Exemple</th>
                                 <th className="pb-1 w-6" />
                             </tr>
@@ -556,14 +556,14 @@ function ScreenCard({ screen, usages, onReload }: {
                     automatiquement : décochez ce qui ne convient pas puis ajoutez la
                     sélection en un seul geste. */}
                 {proposed && proposed.length > 0 && (
-                    <div className="bg-violet-50 border border-violet-200 rounded-lg p-2.5 space-y-1.5">
+                    <div className="bg-petrole-tint border border-petrole/30 rounded-lg p-2.5 space-y-1.5">
                         <div className="flex items-center justify-between">
-                            <p className="text-[11px] font-semibold text-violet-700 uppercase tracking-wide">
+                            <p className="text-[11px] font-semibold text-petrole uppercase tracking-wide">
                                 Proposés par l&apos;IA — décochez ce qui ne convient pas
                             </p>
                             <div className="flex items-center gap-2 text-[11px]">
                                 <button type="button" onClick={() => setSelectedProposed(new Set(proposed.map((_, i) => i)))}
-                                    className="text-violet-600 hover:text-violet-800 font-medium">Tout cocher</button>
+                                    className="text-petrole hover:text-petrole/80 font-medium">Tout cocher</button>
                                 <button type="button" onClick={() => setSelectedProposed(new Set())}
                                     className="text-gray-500 hover:text-gray-700 font-medium">Tout décocher</button>
                             </div>
@@ -580,7 +580,7 @@ function ScreenCard({ screen, usages, onReload }: {
                         ))}
                         <div className="flex justify-end pt-1">
                             <button type="button" onClick={addSelectedProposed} disabled={selectedProposed.size === 0 || addingSelection}
-                                className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 text-white rounded-lg text-xs font-medium hover:bg-emerald-700 disabled:opacity-40">
+                                className="flex items-center gap-1.5 px-3 py-1.5 bg-petrole text-white rounded-lg text-xs font-medium hover:bg-petrole/90 disabled:opacity-40">
                                 {addingSelection ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
                                 Ajouter la sélection ({selectedProposed.size})
                             </button>
@@ -598,7 +598,7 @@ function ScreenCard({ screen, usages, onReload }: {
                 <div className="flex items-center gap-2 pt-1">
                     <button type="button" onClick={extract} disabled={extracting || !screen.screenshot_path}
                         title={!screen.screenshot_path ? 'Ajoutez une capture pour pouvoir extraire les champs' : undefined}
-                        className="flex items-center gap-1.5 px-2.5 py-1.5 bg-violet-50 text-violet-700 border border-violet-200 rounded-lg text-xs font-medium hover:bg-violet-100 disabled:opacity-40">
+                        className="flex items-center gap-1.5 px-2.5 py-1.5 bg-petrole-tint text-petrole border border-petrole/30 rounded-lg text-xs font-medium hover:bg-petrole-tint/70 disabled:opacity-40">
                         {extracting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
                         Extraire les champs avec l&apos;IA
                     </button>
@@ -656,18 +656,18 @@ function CodesSection({ toolId, codes, onReload }: {
         <div className="space-y-3">
             <div className="flex items-center justify-between">
                 <h4 className="text-sm font-bold text-gray-800 flex items-center gap-1.5">
-                    <Hash className="w-4 h-4 text-emerald-500" />Codes ({codes.length})
+                    <Hash className="w-4 h-4 text-gray-700" />Codes ({codes.length})
                 </h4>
                 {!adding && (
                     <button type="button" onClick={() => setAdding(true)}
-                        className="flex items-center gap-1 text-xs text-blue-600 hover:text-blue-800 font-medium">
+                        className="flex items-center gap-1 text-xs text-petrole hover:text-petrole/80 font-medium">
                         <Plus className="w-3.5 h-3.5" />Ajouter un code
                     </button>
                 )}
             </div>
 
             {adding && (
-                <div className="bg-emerald-50/50 border border-emerald-200 rounded-lg p-3 space-y-2">
+                <div className="bg-white border border-gray-200 rounded-lg p-3 space-y-2">
                     <div className="flex items-center gap-2 flex-wrap">
                         <select value={codeType} onChange={e => setCodeType(e.target.value as ToolCodeType)}
                             className="px-2 py-1.5 text-sm border border-gray-200 rounded-lg">
@@ -781,18 +781,18 @@ function RulesSection({ toolId, rules, onReload }: {
         <div className="space-y-3">
             <div className="flex items-center justify-between">
                 <h4 className="text-sm font-bold text-gray-800 flex items-center gap-1.5">
-                    <ClipboardList className="w-4 h-4 text-amber-500" />Règles de gestion ({rules.length})
+                    <ClipboardList className="w-4 h-4 text-gray-700" />Règles de gestion ({rules.length})
                 </h4>
                 {!adding && (
                     <button type="button" onClick={() => setAdding(true)}
-                        className="flex items-center gap-1 text-xs text-blue-600 hover:text-blue-800 font-medium">
+                        className="flex items-center gap-1 text-xs text-petrole hover:text-petrole/80 font-medium">
                         <Plus className="w-3.5 h-3.5" />Ajouter une règle
                     </button>
                 )}
             </div>
 
             {adding && (
-                <div className="bg-amber-50/50 border border-amber-200 rounded-lg p-3 space-y-2">
+                <div className="bg-white border border-gray-200 rounded-lg p-3 space-y-2">
                     <select value={ruleType} onChange={e => setRuleType(e.target.value as ToolRuleType)}
                         className="px-2 py-1.5 text-sm border border-gray-200 rounded-lg">
                         {RULE_TYPES.map(t => <option key={t.value} value={t.value}>{t.label}</option>)}
@@ -817,12 +817,12 @@ function RulesSection({ toolId, rules, onReload }: {
 
             <div className="space-y-2">
                 {rules.map(r => (
-                    <div key={r.id} className="bg-amber-50/40 border border-amber-100 rounded-lg p-3 relative group">
+                    <div key={r.id} className="bg-white border border-gray-200 rounded-lg p-3 relative group">
                         <button type="button" onClick={() => toolsApi.deleteRule(r.id).then(onReload)}
                             className="absolute top-2 right-2 text-gray-300 hover:text-red-500 opacity-0 group-hover:opacity-100 transition-opacity">
                             <X className="w-3.5 h-3.5" />
                         </button>
-                        <span className="text-[10px] font-semibold uppercase tracking-wide text-amber-700 bg-amber-100 px-1.5 py-0.5 rounded">
+                        <span className="text-[10px] font-semibold uppercase tracking-wide text-gray-700 bg-gray-100 px-1.5 py-0.5 rounded">
                             {RULE_TYPES.find(t => t.value === r.rule_type)?.label ?? r.rule_type}
                         </span>
                         <p className="text-sm text-gray-800 mt-1.5">{r.rule}</p>
@@ -857,11 +857,11 @@ function DataEntitiesSection({ toolId, entities, onReload }: {
         <div className="space-y-3">
             <div className="flex items-center justify-between">
                 <h4 className="text-sm font-bold text-gray-800 flex items-center gap-1.5">
-                    <Database className="w-4 h-4 text-teal-500" />Données ({entities.length})
+                    <Database className="w-4 h-4 text-gray-700" />Données ({entities.length})
                 </h4>
                 {!adding && (
                     <button type="button" onClick={() => setAdding(true)}
-                        className="flex items-center gap-1 text-xs text-blue-600 hover:text-blue-800 font-medium">
+                        className="flex items-center gap-1 text-xs text-petrole hover:text-petrole/80 font-medium">
                         <Plus className="w-3.5 h-3.5" />Ajouter une donnée
                     </button>
                 )}
@@ -896,11 +896,11 @@ function DataEntitiesSection({ toolId, entities, onReload }: {
             <div className="flex flex-wrap gap-1.5">
                 {entities.map(d => (
                     <span key={d.id} title={d.description || undefined}
-                        className="inline-flex items-center gap-1.5 bg-teal-50 border border-teal-200 rounded-full px-2.5 py-1 text-xs text-teal-800">
-                        <span className="text-[9px] font-semibold uppercase text-teal-500">{DATA_NATURES.find(t => t.value === d.nature)?.label ?? d.nature}</span>
+                        className="inline-flex items-center gap-1.5 bg-white border border-gray-300 rounded-full px-2.5 py-1 text-xs text-gray-900">
+                        <span className="text-[10px] font-semibold text-gray-600">{DATA_NATURES.find(t => t.value === d.nature)?.label ?? d.nature}</span>
                         {d.name}
                         <button type="button" onClick={() => toolsApi.deleteDataEntity(d.id).then(onReload)}
-                            className="text-teal-300 hover:text-red-500">
+                            className="text-gray-400 hover:text-red-500">
                             <X className="w-3 h-3" />
                         </button>
                     </span>

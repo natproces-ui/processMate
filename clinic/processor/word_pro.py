@@ -14,17 +14,33 @@ from typing import Iterable, Optional, Sequence
 from docx import Document
 from docx.enum.section import WD_ORIENT
 from docx.enum.table import WD_TABLE_ALIGNMENT, WD_CELL_VERTICAL_ALIGNMENT
-from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_BREAK
+from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_BREAK, WD_TAB_ALIGNMENT
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Cm, Pt, RGBColor, Emu
 
 PETROLE = "0B6E80"
-ENCRE = "1B2330"
-GRIS = "6B7686"
-LIGNE = "D5DCE0"
-ZEBRE = "F4F8F9"
+ENCRE = "1A1A1A"      # texte : presque noir
+GRIS = "4D4D4D"       # secondaire : gris foncé, lisible à l'impression (pas de gris clair pour du texte)
+LIGNE = "CFCFCF"      # filets entre lignes
+ZEBRE = None          # pas de lignes alternées : des filets suffisent
 FOND_DOUX = "EAF4F6"
+
+TITRE = "Georgia"     # titres : une vraie typographie de document
+CORPS = "Arial"       # texte et tableaux : neutre, présent sur tous les postes
+
+
+def _font(target, name: str):
+    """Police sur un style ou un run, toutes écritures comprises, sans police de thème qui l'écraserait."""
+    rpr = target.element.get_or_add_rPr() if hasattr(target, "element") and not hasattr(target, "_r") else target._r.get_or_add_rPr()
+    fonts = rpr.find(qn("w:rFonts"))
+    if fonts is None:
+        fonts = OxmlElement("w:rFonts"); rpr.insert(0, fonts)
+    for a in ("w:ascii", "w:hAnsi", "w:eastAsia", "w:cs"):
+        fonts.set(qn(a), name)
+    for a in ("w:asciiTheme", "w:hAnsiTheme", "w:eastAsiaTheme", "w:cstheme"):
+        if fonts.get(qn(a)) is not None:
+            del fonts.attrib[qn(a)]
 
 
 def rgb(hex_: str) -> RGBColor:
@@ -63,6 +79,13 @@ def _borders(table, color=LIGNE, inside_v=False, outer=True):
     tblPr.append(b)
 
 
+def _cell_bottom(cell, color: str, sz: int):
+    tcPr = cell._tc.get_or_add_tcPr()
+    b = OxmlElement("w:tcBorders"); el = OxmlElement("w:bottom")
+    el.set(qn("w:val"), "single"); el.set(qn("w:sz"), str(sz)); el.set(qn("w:space"), "0"); el.set(qn("w:color"), color)
+    b.append(el); tcPr.append(b)
+
+
 def _repeat_header(row):
     trPr = row._tr.get_or_add_trPr()
     el = OxmlElement("w:tblHeader"); el.set(qn("w:val"), "true"); trPr.append(el)
@@ -93,6 +116,13 @@ def _para_border_bottom(paragraph, color=PETROLE, sz=8):
     bdr.append(b); pPr.append(bdr)
 
 
+def _para_top_border(paragraph, color=LIGNE, sz=4):
+    pPr = paragraph._p.get_or_add_pPr()
+    bdr = OxmlElement("w:pBdr")
+    b = OxmlElement("w:top"); b.set(qn("w:val"), "single"); b.set(qn("w:sz"), str(sz)); b.set(qn("w:space"), "6"); b.set(qn("w:color"), color)
+    bdr.append(b); pPr.append(bdr)
+
+
 def _keep_next(paragraph):
     paragraph.paragraph_format.keep_with_next = True
 
@@ -106,6 +136,7 @@ class ProDoc:
         self.title, self.subtitle = title, subtitle
         self.doc = Document()
         self._figures = 0
+        self._started = False   # la première partie suit le sommaire ; les suivantes commencent une page
         self._styles()
         sec = self.doc.sections[0]
         sec.page_width, sec.page_height = Cm(21), Cm(29.7)
@@ -122,132 +153,134 @@ class ProDoc:
     def _styles(self):
         st = self.doc.styles
         normal = st["Normal"]
-        normal.font.name = "Calibri"; normal.font.size = Pt(10); normal.font.color.rgb = rgb(ENCRE)
-        normal.element.rPr.rFonts.set(qn("w:eastAsia"), "Calibri")
-        pf = normal.paragraph_format; pf.space_after = Pt(4); pf.line_spacing = 1.15
-        for name, size, color, before, after, bold in (("Heading 1", 16, PETROLE, 18, 8, True), ("Heading 2", 12.5, ENCRE, 14, 6, True),
-                                                       ("Heading 3", 11, PETROLE, 10, 4, True)):
+        normal.font.name = CORPS; normal.font.size = Pt(10); normal.font.color.rgb = rgb(ENCRE)
+        _font(normal, CORPS)
+        pf = normal.paragraph_format; pf.space_after = Pt(5); pf.line_spacing = 1.2
+        for name, size, before, after in (("Heading 1", 18, 6, 10), ("Heading 2", 13.5, 16, 6), ("Heading 3", 11, 12, 4)):
             s = st[name]
-            s.font.name = "Calibri"; s.font.size = Pt(size); s.font.bold = bold; s.font.color.rgb = rgb(color); s.font.italic = False
-            rpr = s.element.get_or_add_rPr(); fonts = rpr.find(qn("w:rFonts"))
-            if fonts is None:
-                fonts = OxmlElement("w:rFonts"); rpr.append(fonts)
-            for a in ("w:ascii", "w:hAnsi", "w:eastAsia", "w:cs"):
-                fonts.set(qn(a), "Calibri")
-            for a in ("w:asciiTheme", "w:hAnsiTheme", "w:eastAsiaTheme", "w:cstheme"):
-                if fonts.get(qn(a)) is not None:
-                    del fonts.attrib[qn(a)]
+            s.font.name = TITRE if name != "Heading 3" else CORPS
+            s.font.size = Pt(size); s.font.bold = name != "Heading 1"; s.font.italic = False
+            s.font.color.rgb = rgb(ENCRE)
+            _font(s, TITRE if name != "Heading 3" else CORPS)
             s.paragraph_format.space_before = Pt(before); s.paragraph_format.space_after = Pt(after)
             s.paragraph_format.keep_with_next = True
-        for name in ("List Bullet",):
-            st[name].font.size = Pt(10)
+        st["List Bullet"].font.size = Pt(10)
 
     def _header_footer(self, sec, label: str):
         hp = sec.header.paragraphs[0]
         hp.text = ""
         r = hp.add_run(label); r.font.size = Pt(8.5); r.font.color.rgb = rgb(GRIS)
-        _para_border_bottom(hp, LIGNE, 4)
         fp = sec.footer.paragraphs[0]
-        fp.alignment = WD_ALIGN_PARAGRAPH.RIGHT
-        r = fp.add_run(f"Édité le {date.today().strftime('%d/%m/%Y')}    Page "); r.font.size = Pt(8.5); r.font.color.rgb = rgb(GRIS)
-        for instr in ("PAGE",):
-            run = _field(fp, instr, "1"); run.font.size = Pt(8.5); run.font.color.rgb = rgb(GRIS)
-        r = fp.add_run(" sur "); r.font.size = Pt(8.5); r.font.color.rgb = rgb(GRIS)
+        _para_top_border(fp, LIGNE, 4)
+        tabs = fp.paragraph_format.tab_stops   # le style Pied de page porte des taquets à 8,25 et 16,5 cm : annulés
+        tabs.add_tab_stop(Cm(8.25), WD_TAB_ALIGNMENT.CLEAR); tabs.add_tab_stop(Cm(16.51), WD_TAB_ALIGNMENT.CLEAR)
+        tabs.add_tab_stop(Cm(17), WD_TAB_ALIGNMENT.RIGHT)
+        r = fp.add_run(f"Édité le {date.today().strftime('%d/%m/%Y')}\t"); r.font.size = Pt(8.5); r.font.color.rgb = rgb(GRIS)
+        run = _field(fp, "PAGE", "1"); run.font.size = Pt(8.5); run.font.color.rgb = rgb(ENCRE)
+        r = fp.add_run(" / "); r.font.size = Pt(8.5); r.font.color.rgb = rgb(GRIS)
         run = _field(fp, "NUMPAGES", "1"); run.font.size = Pt(8.5); run.font.color.rgb = rgb(GRIS)
 
-    # page de garde
+    # page de garde : le genre du document en petit, le titre en grand, les faits dans un tableau sobre
     def cover(self, kicker: str, facts: Sequence[tuple[str, str]] = (), note: str = ""):
         d = self.doc
-        for _ in range(5):
+        for _ in range(6):
             d.add_paragraph()
-        p = d.add_paragraph(); r = p.add_run(kicker.upper()); r.font.size = Pt(10); r.font.bold = True; r.font.color.rgb = rgb(PETROLE)
-        r.font._element.get_or_add_rPr()
-        p = d.add_paragraph(); p.paragraph_format.space_after = Pt(2)
-        r = p.add_run(self.title); r.font.size = Pt(30); r.font.bold = True; r.font.color.rgb = rgb(ENCRE)
+        p = d.add_paragraph(); p.paragraph_format.space_after = Pt(6)
+        r = p.add_run(kicker); r.font.size = Pt(11); r.font.color.rgb = rgb(PETROLE); r.font.bold = True
+        p = d.add_paragraph(); p.paragraph_format.space_after = Pt(6); p.paragraph_format.line_spacing = 1.05
+        r = p.add_run(self.title); r.font.size = Pt(32); r.font.color.rgb = rgb(ENCRE); _font(r, TITRE)
         if self.subtitle:
-            p = d.add_paragraph(); r = p.add_run(self.subtitle); r.font.size = Pt(14); r.font.color.rgb = rgb(GRIS)
-        bar = d.add_paragraph(); _para_border_bottom(bar, PETROLE, 18)
-        d.add_paragraph()
+            p = d.add_paragraph(); r = p.add_run(self.subtitle); r.font.size = Pt(13); r.font.color.rgb = rgb(GRIS)
+        bar = d.add_paragraph(); bar.paragraph_format.space_after = Pt(18); _para_border_bottom(bar, PETROLE, 12)
         if facts:
             t = d.add_table(rows=0, cols=2)
             t.alignment = WD_TABLE_ALIGNMENT.LEFT
-            _borders(t, LIGNE, outer=False); _cell_margins(t, 70, 70, 0, 120)
+            _borders(t, LIGNE, outer=False); _cell_margins(t, 80, 80, 0, 120)
             for k, v in facts:
                 c = t.add_row().cells
-                c[0].width, c[1].width = Cm(4.5), Cm(11)
+                c[0].width, c[1].width = Cm(4.5), Cm(12)
                 c[0].text = ""; rr = c[0].paragraphs[0].add_run(k); rr.font.size = Pt(9.5); rr.font.color.rgb = rgb(GRIS)
-                c[1].text = ""; rr = c[1].paragraphs[0].add_run(v); rr.font.size = Pt(10.5); rr.font.bold = True
+                c[1].text = ""; rr = c[1].paragraphs[0].add_run(v); rr.font.size = Pt(10.5); rr.font.color.rgb = rgb(ENCRE)
         if note:
             d.add_paragraph()
-            p = d.add_paragraph(); r = p.add_run(note); r.font.size = Pt(9); r.font.italic = True; r.font.color.rgb = rgb(GRIS)
+            p = d.add_paragraph(); r = p.add_run(note); r.font.size = Pt(9); r.font.color.rgb = rgb(GRIS)
         self.page_break()
 
     def toc(self, title: str = "Sommaire"):
-        p = self.doc.add_paragraph(); r = p.add_run(title); r.font.size = Pt(16); r.font.bold = True; r.font.color.rgb = rgb(PETROLE)
-        _para_border_bottom(p, PETROLE, 8)
+        p = self.doc.add_paragraph(); r = p.add_run(title); r.font.size = Pt(18); r.font.color.rgb = rgb(ENCRE); _font(r, TITRE)
+        p.paragraph_format.space_after = Pt(10); _para_border_bottom(p, PETROLE, 8)
         p = self.doc.add_paragraph()
-        _field(p, 'TOC \\o "1-2" \\h \\z \\u', "Le sommaire se met à jour à l'ouverture du document (accepter la mise à jour des champs).")
+        _field(p, 'TOC \\o "1-2" \\h \\z \\u', "Le sommaire se calcule à l’ouverture du document.")
         self.page_break()
 
     # texte
     def h1(self, text: str):
-        p = self.doc.add_paragraph(text, style="Heading 1"); _para_border_bottom(p, PETROLE, 6); return p
+        """Titre de partie : commence une page, filet pétrole dessous."""
+        p = self.doc.add_paragraph(text, style="Heading 1"); _para_border_bottom(p, PETROLE, 8)
+        p.paragraph_format.page_break_before = self._started
+        self._started = True
+        return p
 
     def h2(self, text: str):
-        p = self.doc.add_paragraph(text, style="Heading 2"); p.paragraph_format.space_before = Pt(18); return p
+        return self.doc.add_paragraph(text, style="Heading 2")
 
     def h3(self, text: str):
         return self.doc.add_paragraph(text, style="Heading 3")
 
-    def para(self, text: str, size: float = 10, color: str = ENCRE, italic=False, bold=False, after: float = 4):
+    def para(self, text: str, size: float = 10, color: str = ENCRE, italic=False, bold=False, after: float = 5):
         p = self.doc.add_paragraph(); p.paragraph_format.space_after = Pt(after)
         r = p.add_run(text); r.font.size = Pt(size); r.font.color.rgb = rgb(color); r.font.italic = italic; r.font.bold = bold
         return p
 
     def muted(self, text: str):
-        p = self.para(text, 9, GRIS); p.paragraph_format.keep_with_next = True; return p
+        p = self.para(text, 9.5, GRIS); p.paragraph_format.keep_with_next = True; return p
 
     def bullets(self, items: Iterable[str]):
         for it in items:
             p = self.doc.add_paragraph(style="List Bullet"); p.paragraph_format.space_after = Pt(2)
             r = p.add_run(it); r.font.size = Pt(10)
 
-    def callout(self, text: str, fill: str = FOND_DOUX, color: str = "0B4F5C"):
-        t = self.doc.add_table(rows=1, cols=1); _borders(t, fill, outer=False); _cell_margins(t, 110, 110, 160, 160)
-        c = t.rows[0].cells[0]; _shade(c, fill); c.width = Cm(17)
-        c.text = ""; r = c.paragraphs[0].add_run(text); r.font.size = Pt(9.5); r.font.color.rgb = rgb(color)
-        self.doc.add_paragraph().paragraph_format.space_after = Pt(2)
+    def callout(self, text: str, fill: str = FOND_DOUX, color: str = ENCRE):
+        """Encadré : un filet pétrole à gauche, pas d'aplat."""
+        p = self.para(text, 10, color)
+        pPr = p._p.get_or_add_pPr(); bdr = OxmlElement("w:pBdr")
+        b = OxmlElement("w:left"); b.set(qn("w:val"), "single"); b.set(qn("w:sz"), "18"); b.set(qn("w:space"), "8"); b.set(qn("w:color"), PETROLE)
+        bdr.append(b); pPr.append(bdr)
+        p.paragraph_format.left_indent = Cm(0.3)
+        return p
 
     def key_figures(self, figures: Sequence[tuple[str, str]]):
-        """Chiffres clés sur une ligne : grand nombre, libellé dessous."""
-        t = self.doc.add_table(rows=1, cols=len(figures)); t.alignment = WD_TABLE_ALIGNMENT.CENTER
-        _borders(t, "FFFFFF", outer=False); _cell_margins(t, 120, 120, 120, 120)
-        for c, (value, label) in zip(t.rows[0].cells, figures):
-            _shade(c, ZEBRE); c.width = Cm(17 / len(figures))
-            c.text = ""; p = c.paragraphs[0]; p.alignment = WD_ALIGN_PARAGRAPH.CENTER; p.paragraph_format.space_after = Pt(0)
-            r = p.add_run(value); r.font.size = Pt(22); r.font.bold = True; r.font.color.rgb = rgb(PETROLE)
-            p2 = c.add_paragraph(); p2.alignment = WD_ALIGN_PARAGRAPH.CENTER
-            r = p2.add_run(label); r.font.size = Pt(8.5); r.font.color.rgb = rgb(GRIS)
-        self.doc.add_paragraph().paragraph_format.space_after = Pt(4)
+        """Chiffres clés sur une ligne : grand nombre, libellé dessous, filets fins, sans aplat."""
+        t = self.doc.add_table(rows=1, cols=len(figures)); t.alignment = WD_TABLE_ALIGNMENT.LEFT
+        _borders(t, LIGNE, inside_v=True, outer=False); _cell_margins(t, 60, 60, 0, 160)
+        for i, (c, (value, label)) in enumerate(zip(t.rows[0].cells, figures)):
+            c.width = Cm(17 / len(figures))
+            c.text = ""; p = c.paragraphs[0]; p.paragraph_format.space_after = Pt(0)
+            if i:
+                p.paragraph_format.left_indent = Cm(0.3)
+            r = p.add_run(value); r.font.size = Pt(24); r.font.color.rgb = rgb(ENCRE); _font(r, TITRE)
+            p2 = c.add_paragraph(); p2.paragraph_format.space_after = Pt(0)
+            if i:
+                p2.paragraph_format.left_indent = Cm(0.3)
+            r = p2.add_run(label); r.font.size = Pt(9); r.font.color.rgb = rgb(GRIS)
+        self.doc.add_paragraph().paragraph_format.space_after = Pt(6)
 
     def table(self, headers: Sequence[str], rows: Sequence[Sequence], widths_cm: Sequence[float], num_cols: Sequence[int] = (),
               bold_first: bool = False, size: float = 9):
         t = self.doc.add_table(rows=1, cols=len(headers)); t.alignment = WD_TABLE_ALIGNMENT.CENTER
         t.autofit = False
-        _borders(t, LIGNE); _cell_margins(t)
+        _borders(t, LIGNE, outer=False); _cell_margins(t)
         hdr = t.rows[0]; _repeat_header(hdr); _cant_split(hdr)
         for i, h in enumerate(headers):
-            c = hdr.cells[i]; _shade(c, PETROLE); c.vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT.CENTER
+            c = hdr.cells[i]; c.vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT.BOTTOM; _cell_bottom(c, PETROLE, 12)
             c.text = ""; p = c.paragraphs[0]; p.paragraph_format.space_after = Pt(0)
             if i in num_cols:
                 p.alignment = WD_ALIGN_PARAGRAPH.RIGHT
-            r = p.add_run(str(h)); r.font.size = Pt(size); r.font.bold = True; r.font.color.rgb = rgb("FFFFFF")
+            r = p.add_run(str(h)); r.font.size = Pt(size); r.font.bold = True; r.font.color.rgb = rgb(ENCRE)
         for n, row in enumerate(rows):
             tr = t.add_row(); _cant_split(tr)
             for i, v in enumerate(row):
                 c = tr.cells[i]
-                if n % 2:
-                    _shade(c, ZEBRE)
                 c.text = ""
                 lines = str(v if v is not None else "").split("\n")
                 for li, line in enumerate(lines):
@@ -267,8 +300,8 @@ class ProDoc:
         for row in t.rows:
             for i, w in enumerate(widths_cm):
                 row.cells[i].width = Cm(w)
-        # L'en-tête ne reste jamais seul en bas de page ; un petit tableau (≤ 12 lignes) reste d'un seul tenant
-        held = t.rows[:-1] if len(rows) <= 12 else t.rows[:2]
+        # L'en-tête ne reste jamais seul en bas de page ; un petit tableau (≤ 6 lignes) reste d'un seul tenant
+        held = t.rows[:-1] if len(rows) <= 6 else t.rows[:2]
         for row in held:
             for c in row.cells:
                 for p in c.paragraphs:
@@ -305,7 +338,8 @@ class ProDoc:
                 sf = OxmlElement("a:solidFill"); clr = OxmlElement("a:srgbClr"); clr.set("val", LIGNE); sf.append(clr); ln.append(sf); pic.append(ln)
         self._figures += 1
         cp = self.doc.add_paragraph(); cp.alignment = WD_ALIGN_PARAGRAPH.CENTER; cp.paragraph_format.space_after = Pt(10)
-        r = cp.add_run(f"Figure {self._figures} : {caption}"); r.font.size = Pt(8.5); r.font.italic = True; r.font.color.rgb = rgb(GRIS)
+        r = cp.add_run(f"Figure {self._figures}. "); r.font.size = Pt(9); r.font.bold = True; r.font.color.rgb = rgb(ENCRE)
+        r = cp.add_run(caption); r.font.size = Pt(9); r.font.color.rgb = rgb(GRIS)
         return True
 
     def page_break(self):

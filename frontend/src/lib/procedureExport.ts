@@ -55,6 +55,64 @@ export function businessXml(p: ExportableProcedure): string {
     return p.bpmnXml || generateBPMNSimple(p.workflow, p.title) || '';
 }
 
+interface RegEl { type: string; x: number; y: number; width: number; height: number; id: string; labelTarget?: RegEl; parent?: RegEl }
+interface Registry { getAll(): RegEl[]; getGraphics(e: RegEl): SVGGElement | null }
+
+const INK = '#1B2330';
+const LINE = '#3A4450';
+const FRAME = '#A8B3BB';
+
+/** Flèches des liens : les marqueurs vivent dans <defs>, hors des formes */
+const DOC_DIAGRAM_CSS = `marker path{fill:${LINE}!important;stroke:${LINE}!important}`;
+
+const restyle = (el: Element | null | undefined, style: string) => { if (el) el.setAttribute('style', style); };
+
+/** Habillage pour les documents : traits sombres et fins, tâches sans icône, début et fin distincts, en-têtes de
+ *  couloirs pétrole, libellés d'événement sous leur cercle. Le contenu (étapes, liens, libellés) ne change pas. */
+function polishForDocument(registry: Registry): void {
+    const all = registry.getAll();
+    for (const el of all) {
+        const g = registry.getGraphics(el);
+        const v = g?.querySelector(':scope > .djs-visual');
+        if (!g || !v) continue;
+        const t = el.type;
+        if (t === 'bpmn:Participant') {
+            v.querySelectorAll(':scope > text').forEach(n => n.remove()); // nom de procédure : déjà le titre du document
+            v.querySelectorAll(':scope > rect').forEach((r, i) => { if (i > 0 || r.getAttribute('height') !== '28') restyle(r, `fill:none;stroke:${FRAME};stroke-width:1px`); else r.remove(); });
+        } else if (t === 'bpmn:Lane') {
+            const external = el.id.startsWith('Lane_ext_');
+            const rects = v.querySelectorAll(':scope > rect');
+            rects.forEach((r, i) => restyle(r, i === 0 ? `fill:${external ? '#64748B' : '#0B6E80'};fill-opacity:1;stroke:none` : `fill:none;stroke:${FRAME};stroke-width:1px`));
+            v.querySelectorAll('text, tspan').forEach(n => restyle(n, 'fill:#ffffff;font-weight:600;font-size:12px'));
+        } else if (t === 'bpmn:UserTask' || t === 'bpmn:Task' || t === 'bpmn:ManualTask' || t === 'bpmn:SendTask' || t === 'bpmn:ReceiveTask') {
+            const external = el.parent?.id?.startsWith('Lane_ext_');
+            restyle(v.querySelector(':scope > rect'), `fill:${external ? '#F3F5F7' : '#ffffff'};stroke:${INK};stroke-width:1.3px`);
+            v.querySelectorAll(':scope > path').forEach(n => n.remove()); // icône de type de tâche
+            v.querySelectorAll('text').forEach(n => restyle(n, `fill:${INK};font-size:12px`));
+        } else if (t === 'bpmn:StartEvent') {
+            restyle(v.querySelector('circle'), `fill:#ffffff;stroke:#0B6E80;stroke-width:2.5px`);
+        } else if (t === 'bpmn:EndEvent') {
+            restyle(v.querySelector('circle'), `fill:#ffffff;stroke:${INK};stroke-width:4px`);
+        } else if (t.endsWith('Gateway')) {
+            restyle(v.querySelector('polygon'), `fill:#ffffff;stroke:${INK};stroke-width:1.3px`);
+            v.querySelectorAll(':scope > path').forEach(n => restyle(n, `fill:${INK};stroke:${INK};stroke-width:1px`));
+        } else if (t === 'bpmn:SequenceFlow') {
+            v.querySelectorAll('path').forEach(n => { const s = n.getAttribute('style') || ''; restyle(n, s.replace(/stroke:[^;]+/, `stroke:${LINE}`).replace(/stroke-width:[^;]+/, 'stroke-width:1.3px')); });
+        } else if (t === 'label') {
+            v.querySelectorAll('text').forEach(n => restyle(n, `fill:${INK};font-size:11px`));
+            const target = el.labelTarget;
+            // libellé d'événement (Début, Fin) : à droite du cercle, hors du trait vertical qui le traverse
+            if (target && target.type.endsWith('Event')) {
+                v.querySelectorAll('text').forEach(n => n.setAttribute('text-anchor', 'start'));
+                v.querySelectorAll('tspan').forEach(n => n.setAttribute('x', '0'));
+                const x = target.x + target.width + 8;
+                const y = target.y + target.height / 2 - el.height / 2;
+                g.setAttribute('transform', `matrix(1 0 0 1 ${x} ${y})`);
+            }
+        }
+    }
+}
+
 /** Dessine le logigramme hors écran (aucun onglet à ouvrir) et renvoie son SVG, avec le rendu de l'application :
  *  en-têtes de couloirs en couleur, applicatifs reliés aux étapes (comme à l'écran, pas le dessin brut de bpmn-js). */
 export async function diagramSvg(p: ExportableProcedure): Promise<string> {
@@ -71,14 +129,10 @@ export async function diagramSvg(p: ExportableProcedure): Promise<string> {
         await viewer.importXML(xml);
         // le rendu des couloirs finit ses couleurs juste après l'import
         await new Promise(r => setTimeout(r, 80));
-        // le nom de la procédure (participant) passe sous les en-têtes de couloirs : redondant avec le titre du document
-        const registry = viewer.get('elementRegistry') as { filter(fn: (e: { type: string }) => boolean): unknown[]; getGraphics(e: unknown): Element | null };
-        for (const el of registry.filter(e => e.type === 'bpmn:Participant')) {
-            registry.getGraphics(el)?.querySelectorAll('.djs-visual > text').forEach(t => t.remove());
-        }
+        polishForDocument(viewer.get('elementRegistry') as Registry);
         const { svg } = await viewer.saveSVG();
         // les styles du rendu vivent dans la page : on les embarque dans l'image
-        return svg.replace(/<svg([^>]*)>/, `<svg$1><style>text{font-family:Arial,Helvetica,sans-serif}${PM_DIAGRAM_CSS}</style>`);
+        return svg.replace(/<svg([^>]*)>/, `<svg$1><style>text{font-family:"Segoe UI",Arial,Helvetica,sans-serif}${PM_DIAGRAM_CSS}${DOC_DIAGRAM_CSS}</style>`);
     } finally {
         viewer.destroy();
         host.remove();

@@ -30,7 +30,7 @@ export interface DossierStep {
     description: string; declencheur: string; ecrans: string[];
 }
 
-export interface DossierProcedure { title: string; ref: string; sub: Table1Row[]; steps: DossierStep[]; regles: string[] }
+export interface DossierProcedure { title: string; ref: string; objet: string; sub: Table1Row[]; steps: DossierStep[]; regles: string[] }
 export interface Dossier { tool: string; version: string; procedures: DossierProcedure[]; exchanges: Exchange[]; fiche: ToolDetail | null }
 
 const FIELD_TYPES: Record<string, string> = { texte: 'Texte', nombre: 'Nombre', date: 'Date', liste: 'Liste', case: 'Case à cocher', fichier: 'Pièce jointe', affichage: 'Affiché' };
@@ -54,6 +54,7 @@ export async function buildDossier(tool: string, version: string, sources: Dossi
         exchanges: toolExchanges(sources.map(s => ({ procId: s.id, title: s.title, rows: s.rows })), tool),
         procedures: sources.map(s => ({
             title: s.title, ref: s.ref,
+            objet: typeof (s.metadata || {}).objet === 'string' ? String((s.metadata || {}).objet) : '',
             sub: toolSubWorkflow(s.rows, tool),
             regles: rulesCiting((s.metadata || {}).regles_gestion, tool),
             steps: toolSteps(s.rows, tool).map(r => {
@@ -147,7 +148,7 @@ export async function dossierWord(d: Dossier, onProgress?: (label: string) => vo
         const png = p.sub.length
             ? await diagramPng({ title: p.title, workflow: p.sub, enrichments: {}, bpmnXml: generateBPMNSimple(p.sub, p.title) }).catch(() => null)
             : null;
-        procedures.push({ title: p.title, ref: p.ref, image: png ? await blobToDataUrl(png) : null, steps: p.steps, regles: p.regles });
+        procedures.push({ title: p.title, ref: p.ref, objet: p.objet, image: png ? await blobToDataUrl(png) : null, steps: p.steps, regles: p.regles });
     }
     onProgress?.('Mise en page…');
     const res = await fetch(API_CONFIG.getFullUrl('/api/tools/dossier-word'), {

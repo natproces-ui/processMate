@@ -31,8 +31,23 @@
   --color-petrole: #0B6E80;
   --color-petrole-tint: #E4F2F4;
 
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --font-sans: var(--font-pm-sans), "Segoe UI", system-ui, sans-serif;
+  --font-mono: var(--font-pm-mono), ui-monospace, monospace;
+
+  /* Gris plus francs : le texte secondaire reste lisible (les clairs servaient de texte, pas de décor).
+     300 et en dessous (bordures, fonds) ne changent pas. */
+  --color-gray-400: #6b7280;
+  --color-gray-500: #4b5563;
+  --color-gray-600: #374151;
+  --color-slate-400: #64748b;
+  --color-slate-500: #475569;
+  --color-slate-600: #334155;
+}
+
+/* Pas de petites capitales espacées pour les intitulés : casse normale, comme un logiciel métier */
+.uppercase.uppercase {
+  text-transform: none;
+  letter-spacing: normal;
 }
 
 @media (prefers-color-scheme: dark) {

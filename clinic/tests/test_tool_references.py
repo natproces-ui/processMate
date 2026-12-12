@@ -220,11 +220,12 @@ class DossierWordTest(unittest.TestCase):
         res = r.dossier_word(body)
         self.assertIn("Dossier Nova D cision.docx", res.headers["content-disposition"])
         text = "\n".join(p.text for p in Document(io.BytesIO(res.body)).paragraphs)
-        self.assertIn("Dossier applicatif Nova Décision", text)
+        self.assertIn("Dossier applicatif\nNova Décision", text)
         self.assertIn("Règles de gestion qui citent Nova Décision", text)
-        self.assertIn("2. Fiche de l'applicatif", text)
-        self.assertIn("Figure 1 : écran « Événement Ouverture »", text)
+        for part in ("1. Rôle de l'applicatif", "2. Fonctions et écrans", "3. Référentiel de l'applicatif",
+                     "4. Interfaces avec les autres applicatifs", "5. Parcours dans les procédures"):
+            self.assertIn(part, text)
+        self.assertIn("Figure 1. écran « Événement Ouverture »", text)
         self.assertEqual(len(Document(io.BytesIO(res.body)).inline_shapes), 2)  # l'écran et le sous-logigramme
-        self.assertIn("Échanges avec les autres applicatifs", text)
         cells = [c.text for t in Document(io.BytesIO(res.body)).tables for row in t.rows for c in row.cells]
         self.assertIn("SWIFT", cells)
