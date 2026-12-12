@@ -516,39 +516,15 @@ export default function ProcedureEditor({ procedure, hideHeader, onOpenProcedure
         }
     }, [data, enrichments, meta, procedure]);
 
+    // Logigramme de la fiche Word : le même rendu que l'image téléchargée (styles de l'application, retouches de
+    // lisibilité), dessiné à partir du logigramme courant, mise en page manuelle comprise
     const captureBpmnDiagram = useCallback(async (): Promise<string | null> => {
-        if (!editorRef.current) {
-            try {
-                const png = await diagramPng({ title, workflow: data, enrichments, bpmnXml });
-                return await new Promise<string | null>(resolve => {
-                    const r = new FileReader();
-                    r.onload = () => resolve(String(r.result)); r.onerror = () => resolve(null);
-                    r.readAsDataURL(png);
-                });
-            } catch { return null; }
-        }
         try {
-            const svg = await editorRef.current.saveSvg();
-            if (!svg) return null;
-            return await new Promise<string | null>((resolve) => {
-                const img = new Image();
-                const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
-                const url = URL.createObjectURL(blob);
-                img.onload = () => {
-                    const canvas = document.createElement('canvas');
-                    const scale = 2;
-                    canvas.width = img.width * scale;
-                    canvas.height = img.height * scale;
-                    const ctx = canvas.getContext('2d')!;
-                    ctx.fillStyle = '#ffffff';
-                    ctx.fillRect(0, 0, canvas.width, canvas.height);
-                    ctx.scale(scale, scale);
-                    ctx.drawImage(img, 0, 0);
-                    URL.revokeObjectURL(url);
-                    resolve(canvas.toDataURL('image/png', 1.0));
-                };
-                img.onerror = () => { URL.revokeObjectURL(url); resolve(null); };
-                img.src = url;
+            const png = await diagramPng({ title, workflow: data, enrichments, bpmnXml });
+            return await new Promise<string | null>(resolve => {
+                const r = new FileReader();
+                r.onload = () => resolve(String(r.result)); r.onerror = () => resolve(null);
+                r.readAsDataURL(png);
             });
         } catch { return null; }
     }, [title, data, enrichments, bpmnXml]);

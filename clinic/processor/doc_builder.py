@@ -199,6 +199,30 @@ class DocumentBuilder:
         if options.get('include_annexes') and metadata.get('annexe'):
             self._add_annexes(metadata['annexe'])
 
+        # fin de document : un seul paragraphe vide, minuscule (sur une page pleine, l'espacement en ouvrait une blanche ;
+        # Word en exige un après un tableau final)
+        body = self.doc.element.body
+        trailing = []
+        for para in reversed(list(self.doc.paragraphs)):
+            if para.text.strip() or para._p.xpath('.//w:drawing|.//w:br') or para._p.getparent() is not body:
+                break
+            trailing.append(para)
+        for para in trailing[1:]:
+            body.remove(para._p)
+        if trailing:
+            pf = trailing[0].paragraph_format
+            pf.space_before = pf.space_after = Pt(0); pf.line_spacing = Pt(1)
+            for r in trailing[0].runs:
+                r.font.size = Pt(1)
+            # marque de paragraphe masquée : Word ne lui réserve plus de ligne (sinon, page pleine = page blanche)
+            rpr = OxmlElement('w:rPr')
+            for tag, val in (('w:vanish', None), ('w:sz', '2')):
+                e = OxmlElement(tag)
+                if val:
+                    e.set(qn('w:val'), val)
+                rpr.append(e)
+            trailing[0]._p.get_or_add_pPr().append(rpr)
+
         tmp = tempfile.NamedTemporaryFile(delete=False, suffix='.docx', prefix='processmate_')
         self.doc.save(tmp.name)
         logger.info(f"💾 Document sauvegardé : {tmp.name}")
@@ -410,19 +434,24 @@ class DocumentBuilder:
     # ── 5. Logigramme ────────────────────────────────────────────────────────
 
     def _add_logigramme(self, diagram_base64: str):
-        self._add_h2("1.2 Logigramme")
+        h2 = self._add_h2("1.2 Logigramme")
         try:
             b64 = diagram_base64.split(',')[1] if diagram_base64.startswith('data:image') else diagram_base64
             image_data = base64.b64decode(b64)
-            # Tient dans la page : 16 cm de large au plus, 18 cm de haut au plus
-            width, height = Cm(16), None
+            # 16 cm de large au plus. Un logigramme haut (plus de 12 cm à pleine largeur) a sa page à lui et peut y
+            # prendre 22 cm de haut : réduit pour tenir sous le titre, il devenait illisible.
+            width, height, own_page = Cm(16), None, False
             try:
                 from PIL import Image
                 w_px, h_px = Image.open(io.BytesIO(image_data)).size
-                if h_px * 16 / w_px > 18:
-                    width, height = None, Cm(18)
+                full_h = h_px * 16 / w_px
+                own_page = full_h > 12
+                if full_h > 22:
+                    width, height = None, Cm(22)
             except Exception:
                 pass
+            if own_page:
+                h2.paragraph_format.page_break_before = True
             p = self.doc.add_paragraph()
             p.alignment = WD_ALIGN_PARAGRAPH.CENTER
             p.paragraph_format.keep_with_next = True
@@ -430,6 +459,8 @@ class DocumentBuilder:
             cap = self.doc.add_paragraph()
             cap.alignment = WD_ALIGN_PARAGRAPH.CENTER
             _run(cap, "Logigramme de la procédure", size=10, color=GREY_TEXT)
+            # la suite commence une page (pas de saut de page après la légende : la page est pleine, il en créerait une vide)
+            self._next_on_new_page = own_page
             logger.info(f"✅ Logigramme inséré ({len(image_data)} bytes)")
         except Exception as e:
             logger.error(f"❌ Erreur logigramme : {e}")
@@ -442,7 +473,9 @@ class DocumentBuilder:
     # ── 6. Description des opérations ────────────────────────────────────────
 
     def _add_description_operations(self, workflow, enrichments, options):
-        self._add_h2("1.3 Description des opérations")
+        h = self._add_h2("1.3 Description des opérations")
+        if getattr(self, "_next_on_new_page", False):
+            h.paragraph_format.page_break_before = True
 
         op_number = 0
         for step in workflow:

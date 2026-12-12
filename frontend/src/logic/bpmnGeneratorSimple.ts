@@ -456,7 +456,8 @@ export function generateBPMNSimple(
     // 3. Remonte cross-lane (boucle) → contourner par le bord gauche du pool
     // 4. Remonte même lane ou cross → sortir par le haut, contourner à gauche
 
-    const POOL_LEFT_MARGIN = -40; // bord gauche hors pool pour boucles arrière
+    const LOOP_GAP = 18;   // boucles arrière : remontée juste à gauche de l'étape de départ, dans son couloir
+    const POOL_X_MIN = 0;  // bord gauche du pool
 
     function wp(x: number, y: number): string {
         return `        <di:waypoint x="${Math.round(x)}" y="${Math.round(y)}" />\n`;
@@ -525,10 +526,12 @@ export function generateBPMNSimple(
                     wp(tCx, sCy) +
                     wp(tCx, tBot);
             }
-            // Va à droite ET remonte → contourner par le bord gauche du pool
+            // Va à droite ET remonte : remonte dans la marge du couloir de départ, à gauche de l'étape, puis rejoint la
+            // cible ; le trait reste dans le pool (il passait auparavant hors du cadre, à gauche)
+            const upX = Math.max(sLeft - LOOP_GAP, POOL_X_MIN + 6);
             return wp(sLeft, sCy) +
-                wp(POOL_LEFT_MARGIN, sCy) +
-                wp(POOL_LEFT_MARGIN, tCy) +
+                wp(upX, sCy) +
+                wp(upX, tCy) +
                 wp(tLeft, tCy);
         }
 
