@@ -26,7 +26,8 @@ BLUE_H1       = RGBColor(0, 153, 204)    # #0099CC — fond H1 (Généralités, 
 GREY_H2       = RGBColor(191, 191, 191)  # #BFBFBF — fond H2 (Objet, Périmètre, 1.1, 1.3...)
 GREY_CELL     = RGBColor(242, 242, 242)  # #F2F2F2 — fond cellule label gauche tableau opération
 WHITE         = RGBColor(255, 255, 255)
-BLACK         = RGBColor(0, 0, 0)
+BLACK         = RGBColor(0x1A, 0x1A, 0x1A)   # texte presque noir
+GREY_TEXT     = RGBColor(0x4D, 0x4D, 0x4D)   # secondaire : gris foncé lisible
 BORDER_LIGHT  = 'E7E6E6'                 # bordures tableau header
 BORDER_TABLE  = 'A6A6A6'                 # bordures tableaux opérations
 
@@ -89,7 +90,7 @@ def _set_col_width(table, col_idx: int, width_cm: float):
         tcW.set(qn('w:type'), 'dxa')
 
 
-def _run(paragraph, text, bold=False, size=10, color=None, italic=False, name='Calibri'):
+def _run(paragraph, text, bold=False, size=10, color=None, italic=False, name='Arial'):
     r = paragraph.add_run(text)
     r.font.name = name
     r.font.size = Pt(size)
@@ -123,7 +124,7 @@ class DocumentBuilder:
         styles = self.doc.styles
 
         normal = styles['Normal']
-        normal.font.name = 'Calibri'
+        normal.font.name = 'Arial'
         normal.font.size = Pt(10)
         normal.font.color.rgb = BLACK
         normal.paragraph_format.line_spacing_rule = WD_LINE_SPACING.MULTIPLE
@@ -132,7 +133,7 @@ class DocumentBuilder:
 
         # H1 — fond #0099CC, texte blanc (style TOC)
         h1 = styles['Heading 1']
-        h1.font.name = 'Calibri'
+        h1.font.name = 'Arial'
         h1.font.size = Pt(11)
         h1.font.bold = True
         h1.font.color.rgb = WHITE
@@ -142,7 +143,7 @@ class DocumentBuilder:
 
         # H2 — fond #BFBFBF, texte noir
         h2 = styles['Heading 2']
-        h2.font.name = 'Calibri'
+        h2.font.name = 'Arial'
         h2.font.size = Pt(10)
         h2.font.bold = True
         h2.font.color.rgb = BLACK
@@ -154,7 +155,7 @@ class DocumentBuilder:
             h3 = styles['Heading 3']
         except KeyError:
             h3 = styles.add_style('Heading 3', WD_STYLE_TYPE.PARAGRAPH)
-        h3.font.name = 'Calibri'
+        h3.font.name = 'Arial'
         h3.font.size = Pt(10)
         h3.font.bold = True
         h3.font.color.rgb = BLACK
@@ -206,7 +207,7 @@ class DocumentBuilder:
     # ── En-tête et pied de page (pages suivantes), champs mis à jour à l'ouverture ──
 
     def _add_header_footer(self, metadata: Dict[str, Any]):
-        grey = RGBColor(118, 118, 118)
+        grey = GREY_TEXT
         sec = self.doc.sections[0]
         sec.header_distance = sec.footer_distance = Cm(1)
         sec.different_first_page_header_footer = True
@@ -234,7 +235,7 @@ class DocumentBuilder:
 
     def _empty(self, text: str = "Sans objet."):
         p = self.doc.add_paragraph()
-        _run(p, text, italic=True, size=9, color=RGBColor(118, 118, 118))
+        _run(p, text, size=9, color=GREY_TEXT)
 
     # ── 1. Header ────────────────────────────────────────────────────────────
 
@@ -266,11 +267,11 @@ class DocumentBuilder:
         # Colonne gauche : "Procédure" en gris/cyan + titre en gras noir
         p_proc = cell_left.paragraphs[0]
         p_proc.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        _run(p_proc, "Procédure", bold=True, size=16, color=RGBColor(166, 166, 166))
+        _run(p_proc, "Procédure", bold=True, size=11, color=BLUE_H1)
 
         p_nom = cell_left.add_paragraph()
         p_nom.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        _run(p_nom, metadata.get('nom', 'Procédure'), bold=True, size=16, color=BLACK)
+        _run(p_nom, metadata.get('nom', 'Procédure'), size=18, color=BLACK, name='Georgia')
 
         # Colonne droite : Réf / Version / Dates
         cell_left.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
@@ -283,7 +284,7 @@ class DocumentBuilder:
         ]):
             p = cell_right.paragraphs[0] if i == 0 else cell_right.add_paragraph()
             p.paragraph_format.space_after = Pt(2)
-            _run(p, label, size=9, color=RGBColor(118, 118, 118))
+            _run(p, label, size=9, color=GREY_TEXT)
             _run(p, str(metadata.get(key) or ''), size=9, bold=True)
 
         # Largeurs : 60% / 40%
@@ -424,7 +425,7 @@ class DocumentBuilder:
             p.add_run().add_picture(io.BytesIO(image_data), width=width, height=height)
             cap = self.doc.add_paragraph()
             cap.alignment = WD_ALIGN_PARAGRAPH.CENTER
-            _run(cap, "Logigramme de la procédure", italic=True, size=8.5, color=RGBColor(118, 118, 118))
+            _run(cap, "Logigramme de la procédure", size=9, color=GREY_TEXT)
             logger.info(f"✅ Logigramme inséré ({len(image_data)} bytes)")
         except Exception as e:
             logger.error(f"❌ Erreur logigramme : {e}")
@@ -471,8 +472,8 @@ class DocumentBuilder:
         if declencheur:
             p_dec = self.doc.add_paragraph()
             p_dec.paragraph_format.keep_with_next = True
-            _run(p_dec, "Élément déclencheur : ", italic=True, size=9, color=RGBColor(118, 118, 118))
-            _run(p_dec, declencheur, italic=True, size=9)
+            _run(p_dec, "Élément déclencheur : ", size=9, color=GREY_TEXT)
+            _run(p_dec, declencheur, size=9)
 
         acteur = step.get('acteur', '')
         dept = step.get('département', '')
