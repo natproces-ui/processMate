@@ -1390,7 +1390,7 @@ function BacklogView({
 // ─── TaskDetailCenter ─────────────────────────────────────────
 
 function TaskDetailCenter({
-  tab, onSwitchToEditor, onSwitchToDetail, onTaskUpdated, currentActor, onOpenProcedure, onOpenInChat, onSaved,
+  tab, onSwitchToEditor, onSwitchToDetail, onTaskUpdated, currentActor, onOpenProcedure, onOpenInChat, onSaved, onDirtyChange,
 }: {
   onSaved?: (procedureId: string) => void;
   tab: WorkspaceTab & { type: 'task' };
@@ -1401,6 +1401,7 @@ function TaskDetailCenter({
   /** autre version du même processus (AS IS ou TO BE) : ouverte dans un onglet de l'espace de travail */
   onOpenProcedure?: (procedureId: string) => void;
   onOpenInChat?: (href: string) => void;
+  onDirtyChange?: (dirty: boolean) => void;
 }) {
   const { task, mode, procedure } = tab;
   const [message, setMessage] = useState('');
@@ -1425,7 +1426,7 @@ function TaskDetailCenter({
         </div>
         <div className="flex-1 overflow-hidden">
           <ProcedureEditor key={procedure.id} procedure={procedure} hideHeader
-            onOpenProcedure={onOpenProcedure} onOpenInChat={onOpenInChat} onSaved={() => onSaved?.(procedure.id)} />
+            onOpenProcedure={onOpenProcedure} onOpenInChat={onOpenInChat} onSaved={() => onSaved?.(procedure.id)} onDirtyChange={onDirtyChange} />
         </div>
       </div>
     );
@@ -2118,6 +2119,23 @@ export default function WorkspaceShell({ openProcedureId, openView, openConversa
   // ── Tabs ──────────────────────────────────────────────────────
   const [tabs, setTabs]           = useState<WorkspaceTab[]>([{ id: 'backlog', type: 'backlog' }]);
   const [activeTabId, setActiveTabId] = useState<string>('backlog');
+  // ── Modifications non enregistrées : quitter l'onglet de l'éditeur (autre onglet, fermeture, autre écran) le
+  //    démonte et les perd ; on demande avant ──
+  const dirtyTabs = useRef(new Set<string>());
+  const tabsRef = useRef(tabs); tabsRef.current = tabs;
+  const activeTabIdRef = useRef(activeTabId); activeTabIdRef.current = activeTabId;
+  const setTabDirty = useCallback((tabId: string, dirty: boolean) => {
+    if (dirty) dirtyTabs.current.add(tabId); else dirtyTabs.current.delete(tabId);
+  }, []);
+  /** quitter l'onglet actif pour `next` (ou pour un autre écran) : vrai si rien n'est perdu, ou si l'on confirme */
+  const leaveOk = useCallback((next?: string) => {
+    const cur = activeTabIdRef.current;
+    if (next === cur || !dirtyTabs.current.has(cur)) return true;
+    const t = tabsRef.current.find(x => x.id === cur);
+    const name = t?.type === 'editor' ? t.procedureName : t?.type === 'task' ? (t.procedure?.nom ?? t.task.procedure_name) : '';
+    return window.confirm(`Les modifications de « ${name} » ne sont pas enregistrées. Les abandonner ?`);
+  }, []);
+  const openHref = useCallback((href: string) => { if (leaveOk()) onOpenHref?.(href); }, [leaveOk, onOpenHref]);
   /** vue ouverte dans chaque onglet d'éditeur (par procédure) : gardée en changeant d'onglet et dans l'adresse */
   const [editorViews, setEditorViews] = useState<Record<string, ViewParam>>(() => {
     const v = readViewParam(openView); return openProcedureId && v ? { [openProcedureId]: v } : {};
@@ -2295,9 +2313,10 @@ export default function WorkspaceShell({ openProcedureId, openView, openConversa
     if (v) setEditorViews(prev => prev[openProcedureId] === v ? prev : { ...prev, [openProcedureId]: v });
     if (openConversation) setEditorConvs(prev => prev[openProcedureId] === openConversation ? prev : { ...prev, [openProcedureId]: openConversation });
     const tabId = `editor-${openProcedureId}`;
-    if (tabs.some(t => t.id === tabId)) { setActiveTabId(tabId); return; }
+    if (tabs.some(t => t.id === tabId)) { if (leaveOk(tabId)) setActiveTabId(tabId); return; }
     orchestrationApi.getProcedure(openProcedureId).then(res => {
       const proc = res.procedure;
+      if (!leaveOk(tabId)) return;
       setProcCache(prev => ({ ...prev, [openProcedureId]: proc }));
       setTabs(prev => {
         if (prev.some(t => t.id === tabId)) return prev;
@@ -2361,6 +2380,7 @@ export default function WorkspaceShell({ openProcedureId, openView, openConversa
 
   const openTaskTab = useCallback((task: EnrichedTask) => {
     const tabId = `task-${task.id}`;
+    if (!leaveOk(tabId)) return;
     setTabs(prev => {
       if (prev.some(t => t.id === tabId)) return prev;
       return [...prev.filter(t => t.type !== 'campaign'), { id: tabId, type: 'task', task, mode: 'detail' }];
@@ -2378,6 +2398,7 @@ export default function WorkspaceShell({ openProcedureId, openView, openConversa
 
   const openCampaignTab = useCallback((campaign: Campaign) => {
     const tabId = `campaign-${campaign.id}`;
+    if (!leaveOk(tabId)) return;
     setTabs(prev => {
       if (prev.some(t => t.id === tabId)) return prev;
       return [...prev, { id: tabId, type: 'campaign', campaign }];
@@ -2399,6 +2420,9 @@ export default function WorkspaceShell({ openProcedureId, openView, openConversa
 
   const openEditorTab = useCallback(async (procedureId: string, chatVersion?: ChatVersion) => {
     const tabId = `editor-${procedureId}`;
+    // l'onglet ouvert reçoit une version du chat : il est rouvert, ce qui n'y est pas enregistré serait perdu
+    const replaced = !!chatVersion && activeTabIdRef.current === tabId;
+    if (replaced ? (dirtyTabs.current.has(tabId) && !leaveOk()) : !leaveOk(tabId)) return;
     const proc = await loadProc(procedureId);
     if (!proc) return;
     setTabs(prev => {
@@ -2424,6 +2448,7 @@ export default function WorkspaceShell({ openProcedureId, openView, openConversa
 
   const closeTab = useCallback((tabId: string) => {
     if (tabId === 'backlog' || tabId === 'activity') return;
+    if (tabId === activeTabIdRef.current && !leaveOk()) return;
     setTabs(prev => prev.filter(t => t.id !== tabId));
     if (activeTabId === tabId) setActiveTabId('backlog');
   }, [activeTabId]);
@@ -2548,7 +2573,7 @@ export default function WorkspaceShell({ openProcedureId, openView, openConversa
     if (activeTab.type === 'editor') return (
       <>
         {onNavigateBack && (
-          <button type="button" onClick={onNavigateBack}
+          <button type="button" onClick={() => { if (leaveOk()) onNavigateBack(); }}
             className="flex items-center gap-1 text-xs text-petrole hover:underline font-medium shrink-0 mr-1">
             <ArrowLeft className="w-3.5 h-3.5" /> Référentiel
           </button>
@@ -2611,7 +2636,7 @@ export default function WorkspaceShell({ openProcedureId, openView, openConversa
                 className={`flex items-center gap-1.5 px-3 py-2 border-b-2 whitespace-nowrap cursor-pointer select-none transition-colors ${
                   active ? 'border-petrole text-neutral-900' : 'border-transparent text-gray-500 hover:text-gray-700 hover:bg-gray-50'
                 }`}
-                onClick={() => setActiveTabId(tab.id)}>
+                onClick={() => { if (leaveOk(tab.id)) setActiveTabId(tab.id); }}>
                 {tab.type === 'backlog'   && <FileSearch className="w-3 h-3 shrink-0" />}
                 {tab.type === 'activity'  && <History className="w-3 h-3 shrink-0" />}
                 {tab.type === 'task'      && <CheckCircle2 className="w-3 h-3 shrink-0" />}
@@ -2678,11 +2703,12 @@ export default function WorkspaceShell({ openProcedureId, openView, openConversa
             <TaskDetailCenter
               tab={activeTab}
               onSwitchToEditor={switchToEditor}
-              onSwitchToDetail={switchToDetail}
+              onSwitchToDetail={() => { if (leaveOk()) switchToDetail(); }}
               onTaskUpdated={updateActiveTask}
               currentActor={currentActor}
               onOpenProcedure={openEditorTab}
-              onOpenInChat={onOpenHref}
+              onOpenInChat={openHref}
+              onDirtyChange={d => setTabDirty(activeTab.id, d)}
               onSaved={refreshProcedure}
             />
           )}
@@ -2708,7 +2734,8 @@ export default function WorkspaceShell({ openProcedureId, openView, openConversa
             activeTab.procedure
               ? <ProcedureEditor key={`${activeTab.procedureId}:${activeTab.chatVersion?.version ?? ''}`} procedure={activeTab.procedure} hideHeader
                   chatVersion={activeTab.chatVersion}
-                  onOpenProcedure={openEditorTab} onOpenInChat={onOpenHref}
+                  onOpenProcedure={openEditorTab} onOpenInChat={openHref}
+                  onDirtyChange={d => setTabDirty(activeTab.id, d)}
                   onSaved={() => void refreshProcedure(activeTab.procedureId)}
                   initialView={editorViews[activeTab.procedureId]}
                   initialConversationId={editorConvs[activeTab.procedureId] ?? activeTab.chatVersion?.conversationId}

@@ -21,6 +21,7 @@ import { useEditorConversation, markChatVersionSaved, contentKey, type ChatVersi
 import ReferentialPicker from '@/components/processmate/ReferentialPicker';
 import { PaneHandle, usePaneWidth } from '@/components/shared/PaneSplit';
 import { chatHref, readViewParam, type ViewParam } from '@/lib/procedureViews';
+import { useLeaveGuard } from '@/lib/useLeaveGuard';
 import ChatInterface from '@/components/ChatInterface';
 import SaveToBiblioModal from '@/components/SaveToBiblioModal';
 import { Procedure } from '@/lib/orchestrationApi';
@@ -90,6 +91,54 @@ function emptyEnrichment(id: string): TaskEnrichment {
     return { id_tache: id, descriptif: '', declencheur: '', applicatif: '', duree_estimee: '', frequence: '', kpi: '' };
 }
 
+// ─── Brouillons des rubriques ─────────────────────────────────
+
+const EDIT_SECTIONS = ['tableau', 'caracteristiques', 'qualite', 'descriptions', 'outils', 'liens'] as const;
+type EditSection = typeof EDIT_SECTIONS[number];
+interface Content { data: Table1Row[]; enr: Map<string, TaskEnrichment>; meta: ExtendedMeta }
+type Drafts = Partial<Record<EditSection, { base: Content; draft: Content }>>;
+const SECTION_LABEL: Record<EditSection, string> = {
+    tableau: 'Tableau', caracteristiques: 'Caractéristiques', qualite: 'Qualité', descriptions: 'Descriptions', outils: 'Applicatifs', liens: 'Liens',
+};
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+const contentJson = (c: Content) => JSON.stringify([c.data, Object.fromEntries(c.enr), c.meta]);
+
+/** Les champs que le brouillon a changés depuis son départ, reportés sur le contenu à jour */
+function patchFields<T extends object>(base: T | undefined, draft: T, current: T | undefined): T {
+    if (!base || !current) return draft;
+    const out = { ...current } as Record<string, unknown>;
+    const b = base as Record<string, unknown>, d = draft as Record<string, unknown>;
+    new Set([...Object.keys(b), ...Object.keys(d)]).forEach(k => { if (!same(d[k], b[k])) out[k] = d[k]; });
+    return out as T;
+}
+
+/** Fusion à trois : départ du brouillon, brouillon, contenu à jour (enregistré entre-temps par une autre rubrique ou le chat) */
+function mergeContent(base: Content, draft: Content, current: Content): Content {
+    const byId = (rows: Table1Row[]) => new Map(rows.map(r => [r.id, r]));
+    const B = byId(base.data), D = byId(draft.data), C = byId(current.data);
+    const row = (id: string) => patchFields(B.get(id), D.get(id)!, C.get(id));
+    const structural = !same(base.data.map(r => r.id), draft.data.map(r => r.id));
+    const data = structural
+        // étapes ajoutées, supprimées ou déplacées : l'ordre du brouillon, et les étapes ajoutées ailleurs à la fin
+        ? [...draft.data.map(r => row(r.id)), ...current.data.filter(r => !B.has(r.id) && !D.has(r.id))]
+        : current.data.map(r => D.has(r.id) ? row(r.id) : r);
+    const enr = new Map(current.enr);
+    new Set([...base.enr.keys(), ...draft.enr.keys()]).forEach(id => {
+        const b = base.enr.get(id), d = draft.enr.get(id);
+        if (!d) { if (b) enr.delete(id); return; }
+        if (b && same(b, d)) return;
+        enr.set(id, patchFields(b, d, current.enr.get(id)));
+    });
+    return { data, enr, meta: patchFields(base.meta, draft.meta, current.meta) };
+}
+
+/** Rubrique modifiée, pas encore enregistrée */
+function UnsavedDot({ on }: { on: boolean }) {
+    // posée dans la marge de l'onglet : elle ne l'élargit pas (les onglets ne passent pas à la ligne pour elle)
+    return on ? <span title="Modifications pas encore enregistrées" aria-label="non enregistré" className="pointer-events-none absolute right-0.5 top-1/2 h-1.5 w-1.5 -translate-y-1/2 rounded-full bg-petrole" /> : null;
+}
+
 // ─── ProcedureEditor ──────────────────────────────────────────
 
 interface Props {
@@ -111,6 +160,8 @@ interface Props {
     initialConversationId?: string | null;
     /** conversation ouverte dans le chat (l'adresse la reflète) */
     onConversationChange?: (id: string | null) => void;
+    /** des modifications ne sont pas enregistrées (rubrique en édition, chat, logigramme) : l'espace de travail prévient avant de fermer l'onglet */
+    onDirtyChange?: (dirty: boolean) => void;
 }
 
 /** Vue de l'adresse ↔ rubrique de l'éditeur */
@@ -123,7 +174,7 @@ const enrichmentsMap = (raw: Record<string, unknown> | null | undefined) => {
     return map;
 };
 
-export default function ProcedureEditor({ procedure, hideHeader, onOpenProcedure, onOpenInChat, chatVersion, onSaved, initialView, onViewChange, initialConversationId, onConversationChange }: Props) {
+export default function ProcedureEditor({ procedure, hideHeader, onOpenProcedure, onOpenInChat, chatVersion, onSaved, initialView, onViewChange, initialConversationId, onConversationChange, onDirtyChange }: Props) {
 
     // ─── Données ──────────────────────────────────────────────
     // la version laissée par le chat, s'il y en a une à relire ; sinon le référentiel
@@ -163,18 +214,26 @@ export default function ProcedureEditor({ procedure, hideHeader, onOpenProcedure
     const [chatText, setChatText] = useState<{ id: number; text: string }>();
 
     // ─── Modes édition ────────────────────────────────────────
-    const [editingTableau, setEditingTableau] = useState(false);
-    const [editingCaract, setEditingCaract] = useState(false);
-    const [editingQualite, setEditingQualite] = useState(false);
     const [editingDiagramme, setEditingDiagramme] = useState(false);
-    const [editingDescriptions, setEditingDescriptions] = useState(false);
-    const [editingOutils, setEditingOutils] = useState(false);
-    const [editingLiens, setEditingLiens] = useState(false);
 
-    // ─── Drafts ───────────────────────────────────────────────
-    const [draftMeta, setDraftMeta] = useState<ExtendedMeta>(meta);
-    const [draftData, setDraftData] = useState<Table1Row[]>(data);
-    const [draftEnrichments, setDraftEnrichments] = useState<Map<string, TaskEnrichment>>(enrichments);
+    // ─── Brouillons : un par rubrique, avec le contenu de départ ──
+    // Chaque rubrique en édition garde son brouillon quand on passe à une autre ; à l'enregistrement, seuls
+    // les champs qu'elle a changés sont reportés sur le contenu à jour (les autres rubriques ne perdent rien).
+    const [drafts, setDrafts] = useState<Drafts>({});
+    const snapshot = (): Content => ({ data, enr: new Map(enrichments), meta: { ...meta, regles_gestion: [...meta.regles_gestion] } });
+    const startEdit = (s: EditSection) => { const c = snapshot(); setDrafts(d => d[s] ? d : { ...d, [s]: { base: c, draft: c } }); };
+    const endEdit = (s: EditSection) => setDrafts(d => { const n = { ...d }; delete n[s]; return n; });
+    const patchDraft = (s: EditSection, fn: (c: Content) => Content) =>
+        setDrafts(d => d[s] ? { ...d, [s]: { ...d[s]!, draft: fn(d[s]!.draft) } } : d);
+    const draftDirty = (s: EditSection) => { const x = drafts[s]; return !!x && contentJson(x.base) !== contentJson(x.draft); };
+    const dirtySections = EDIT_SECTIONS.filter(draftDirty);
+    // contenu affiché par chaque rubrique : son brouillon si elle est en édition
+    const draftData = (s: EditSection) => drafts[s]?.draft.data ?? data;
+    const draftEnr = (s: EditSection) => drafts[s]?.draft.enr ?? enrichments;
+    const draftMetaOf = (s: EditSection) => drafts[s]?.draft.meta ?? meta;
+    const setDraftData = (s: EditSection) => (rows: Table1Row[]) => patchDraft(s, c => ({ ...c, data: rows }));
+    const setDraftEnr = (s: EditSection) => (enr: Map<string, TaskEnrichment>) => patchDraft(s, c => ({ ...c, enr }));
+    const setDraftMeta = (s: EditSection, fn: (m: ExtendedMeta) => ExtendedMeta) => patchDraft(s, c => ({ ...c, meta: fn(c.meta) }));
     const [newRegle, setNewRegle] = useState('');
 
     // ─── Surbrillance des modifications IA récemment appliquées ──────────
@@ -216,6 +275,7 @@ export default function ProcedureEditor({ procedure, hideHeader, onOpenProcedure
     const applySyncResult = useCallback((parsed: ParseResult) => {
         setData(parsed.rows);
         setEnrichments(parsed.enrichments);
+        canvasUnreadRef.current = false;
     }, []);
 
     const handleSyncClick = useCallback(() => {
@@ -269,10 +329,22 @@ export default function ProcedureEditor({ procedure, hideHeader, onOpenProcedure
         } catch (e) { showError(e instanceof Error ? e.message : 'TO BE impossible à créer'); }
         finally { setCreatingTobe(false); }
     };
+    /** Changer de rubrique. En quittant le logigramme modifié à la main, le tableau le relit : la Vue d'ensemble,
+     *  le Tableau et les rubriques montrent alors les mêmes étapes que lui (comme à son enregistrement). */
+    const goTo = (next: Section) => {
+        if (activeSection === 'diagramme' && next !== 'diagramme' && canvasUnreadRef.current) {
+            const parsed = runParser();
+            if (parsed && parsed.rows.length > 0) {
+                applySyncResult(parsed);
+                if (parsed.warnings.length > 0) showError(`Logigramme relu : ${parsed.warnings[0]}${parsed.warnings.length > 1 ? ` (+${parsed.warnings.length - 1} autre(s))` : ''}`);
+            }
+        }
+        setActiveSection(next);
+    };
     const toggleCompare = () => {
-        if (activeSection === 'comparer') { setActiveSection(beforeCompare.current); return; }
+        if (activeSection === 'comparer') { goTo(beforeCompare.current); return; }
         beforeCompare.current = activeSection;
-        setActiveSection('comparer');
+        goTo('comparer');
     };
     // les irritants sont rattachés à l'AS IS : sur le TO BE, l'onglet n'existe pas
     useEffect(() => {
@@ -292,9 +364,30 @@ export default function ProcedureEditor({ procedure, hideHeader, onOpenProcedure
     const activeKeyRef = useRef(conv.activeKey); activeKeyRef.current = conv.activeKey;
     const [pickerOpen, setPickerOpen] = useState(false);
     const [chatW, setChatW] = usePaneWidth('pm-editor-chat', 420, 320, 720);
+    // ─── Ce qui est au référentiel, pour dire ce qui ne l'est pas ──
+    // (étapes, détails et caractéristiques ; le logigramme compte dès qu'on le modifie à la main)
+    const savedContentRef = useRef<Content & { xml: string | null }>({
+        data: ((procedure as any).workflow_json || []) as Table1Row[],
+        enr: enrichmentsMap((procedure as any).enrichments_json),
+        meta: readMeta((procedure.metadata || {}) as Record<string, unknown>),
+        xml: ((procedure as any).enrichments_json?.__bpmn_xml__ as string) || null,
+    });
+    const [canvasChanged, setCanvasChanged] = useState(false);
+    /** modifié sur le canevas depuis la dernière relecture : le tableau n'en sait rien encore */
+    const canvasUnreadRef = useRef(false);
+    const contentDirty = canvasChanged || contentJson({ data, enr: enrichments, meta }) !== contentJson(savedContentRef.current);
+    const dirty = contentDirty || dirtySections.length > 0;
+    const onDirtyChangeRef = useRef(onDirtyChange); onDirtyChangeRef.current = onDirtyChange;
+    useEffect(() => { onDirtyChangeRef.current?.(dirty); }, [dirty]);
+    useEffect(() => () => onDirtyChangeRef.current?.(false), []);
+    useLeaveGuard(dirty, `Les modifications de « ${title} » ne sont pas enregistrées. Les abandonner ?`);
+
     /** après un enregistrement au référentiel : la conversation et l'espace de travail le savent */
-    const afterSave = (saved: EditorContent) => {
+    const afterSave = (d: Table1Row[], e: Map<string, TaskEnrichment>, m: ExtendedMeta, xml: string | null) => {
+        const saved = contentOf(d, e, m, xml);
         savedKeyRef.current = contentKey(saved);
+        savedContentRef.current = { data: d, enr: new Map(e), meta: m, xml };
+        setCanvasChanged(false);
         if (chatPending && chatVersion) { void markChatVersionSaved(chatVersion, saved, procedure.id); setChatPending(false); }
         void conv.markSaved();
         onSaved?.();
@@ -310,17 +403,18 @@ export default function ProcedureEditor({ procedure, hideHeader, onOpenProcedure
         else if (conv.conversationId) onOpenInChat?.(`/?c=${encodeURIComponent(conv.conversationId)}`);
         if (conv.worked?.key === key) conv.dismissWorked();
     };
+    /** revenir à ce qui est au référentiel (les rubriques en édition gardent leur brouillon) */
     const backToReferential = () => {
-        const d = ((procedure as any).workflow_json || []) as Table1Row[];
-        const e = enrichmentsMap((procedure as any).enrichments_json);
-        const m = readMeta((procedure.metadata || {}) as Record<string, unknown>);
-        const xml = ((procedure as any).enrichments_json?.__bpmn_xml__ as string) || (d.length ? generateBPMNSimple(d, title) : null);
-        setData(d); setDraftData(d); setEnrichments(e); setDraftEnrichments(e); setMeta(m); setDraftMeta(m); setBpmnXml(xml);
+        const { data: d, enr: e, meta: m, xml: saved } = savedContentRef.current;
+        const xml = saved || (d.length ? generateBPMNSimple(d, title) : null);
+        setData(d); setEnrichments(new Map(e)); setMeta(m); setBpmnXml(xml);
+        if (xml) editorRef.current?.importXml(xml);
+        setCanvasChanged(false); canvasUnreadRef.current = false;
         setChatPending(false);
     };
 
     // ─── Persistance centrale ─────────────────────────────────
-    const saveToDb = useCallback(async (
+    const saveToDb = async (
         d: Table1Row[],
         e: Map<string, TaskEnrichment>,
         m: ExtendedMeta,
@@ -339,32 +433,42 @@ export default function ProcedureEditor({ procedure, hideHeader, onOpenProcedure
                 currentXml,
             );
             setAiChangesDismissed(true);
-            afterSave(contentOf(d, e, m, currentXml));
+            afterSave(d, e, m, currentXml);
         } catch (err: any) {
             showError(`Erreur : ${err.message}`);
             throw err;
         } finally {
             setSaving(false);
         }
-    }, [procedure.id, title, bpmnXml]);
-
-    // ─── Sauvegarde par section ───────────────────────────────
-    const handleSaveCaract = async () => {
-        try {
-            await saveToDb(data, enrichments, draftMeta);
-            setMeta(draftMeta);
-            setEditingCaract(false);
-            showSuccess('Caractéristiques enregistrées');
-        } catch { /* handled */ }
     };
 
-    const handleSaveQualite = async () => {
+    // ─── Sauvegarde par rubrique ──────────────────────────────
+    // Le brouillon de la rubrique est reporté sur le contenu à jour, puis enregistré au référentiel.
+    const saveSection = async (s: EditSection, message: string) => {
+        const x = drafts[s];
+        if (!x) return;
+        const merged = mergeContent(x.base, x.draft, { data, enr: enrichments, meta });
+        // Tableau : les étapes changent, le logigramme suit (libellés seuls : mise en page conservée)
+        let xml: string | null | undefined;
+        let relaid = false;
+        if (s === 'tableau') {
+            const diff = diffWorkflows(data, merged.data);
+            xml = isEmptyDiff(diff) ? bpmnXml
+                : BPMN_PRESERVE_LAYOUT && bpmnXml && isLabelOnly(diff) ? applyLabelChanges(bpmnXml, diff) : null;
+            relaid = BPMN_PRESERVE_LAYOUT && !xml && !!bpmnXml;
+            if (!xml && merged.data.length > 0) {
+                try { xml = generateBPMNSimple(merged.data, title); }
+                catch (err: any) { showError(`Logigramme impossible à dessiner : ${err.message || 'erreur inconnue'}. Vérifiez les sorties des étapes.`); return; }
+            }
+        }
         try {
-            await saveToDb(data, enrichments, draftMeta);
-            setMeta(draftMeta);
-            setEditingQualite(false);
-            showSuccess('Règles de gestion enregistrées');
-        } catch { /* handled */ }
+            await saveToDb(merged.data, merged.enr, merged.meta, xml);
+            setData(merged.data); setEnrichments(merged.enr); setMeta(merged.meta);
+            if (xml !== undefined) setBpmnXml(xml);
+            endEdit(s);
+            showSuccess(relaid ? 'Tableau enregistré. Le logigramme a été redessiné : sa mise en page manuelle est réinitialisée.' : message);
+            if (s === 'liens') loadLinks();
+        } catch { /* erreur déjà affichée */ }
     };
 
     const handleSaveDiagramme = async () => {
@@ -395,76 +499,31 @@ export default function ProcedureEditor({ procedure, hideHeader, onOpenProcedure
             const enrichObj: Record<string, unknown> = {};
             saveEnrichments.forEach((v, k) => { enrichObj[k] = v; });
             await orchestrationApi.saveWorkflowData(
-                procedure.id, saveRows as unknown[], enrichObj, { ...meta, nom: title, recent_ai_changes: null }, xmlToSave,
+                procedure.id, saveRows as unknown[], enrichObj, { ...meta, nom: title, regles_gestion: meta.regles_gestion.join('\n'), recent_ai_changes: null }, xmlToSave,
             );
             setAiChangesDismissed(true);
-            afterSave(contentOf(saveRows, saveEnrichments, meta, xmlToSave));
+            canvasUnreadRef.current = false;
+            afterSave(saveRows, saveEnrichments, meta, xmlToSave);
             setEditingDiagramme(false);
             showSuccess('Diagramme enregistré');
         } catch (err: any) { showError(`Erreur : ${err.message}`); }
     };
 
-    // Tableau : les étapes changent, le logigramme suit (libellés seuls : mise en page conservée)
-    const handleSaveTableau = async () => {
-        const diff = diffWorkflows(data, draftData);
-        let xml: string | null = isEmptyDiff(diff) ? bpmnXml
-            : BPMN_PRESERVE_LAYOUT && bpmnXml && isLabelOnly(diff) ? applyLabelChanges(bpmnXml, diff) : null;
-        const relaid = BPMN_PRESERVE_LAYOUT && !xml && !!bpmnXml;
-        if (!xml && draftData.length > 0) {
-            try { xml = generateBPMNSimple(draftData, title); }
-            catch (err: any) { showError(`Logigramme impossible à dessiner : ${err.message || 'erreur inconnue'}. Vérifiez les sorties des étapes.`); return; }
-        }
-        try {
-            await saveToDb(draftData, draftEnrichments, meta, xml);
-            setData(draftData);
-            setEnrichments(draftEnrichments);
-            setBpmnXml(xml);
-            setEditingTableau(false);
-            showSuccess(relaid ? 'Tableau enregistré. Le logigramme a été redessiné : sa mise en page manuelle est réinitialisée.' : 'Tableau enregistré');
-        } catch { /* handled */ }
-    };
-
-    const handleSaveDescriptions = async () => {
-        try {
-            await saveToDb(data, draftEnrichments, meta);
-            setEnrichments(draftEnrichments);
-            setEditingDescriptions(false);
-            showSuccess('Descriptions enregistrées');
-        } catch { /* handled */ }
-    };
-
-    const handleSaveOutils = async () => {
-        try {
-            await saveToDb(draftData, draftEnrichments, meta);
-            setData(draftData);
-            setEnrichments(draftEnrichments);
-            setEditingOutils(false);
-            showSuccess('Applicatifs enregistrés');
-        } catch { /* handled */ }
-    };
-
     // Changer l'outil d'une étape retire ses écrans : ils appartenaient à l'ancien outil
-    const changeStepTool = (rowId: string, name: string) => {
-        const previous = draftData.find(r => r.id === rowId)?.outil;
-        setDraftData(prev => prev.map(r => r.id === rowId ? { ...r, outil: name } : r));
-        if (name !== previous) {
-            setDraftEnrichments(prev => {
-                const enr = prev.get(rowId);
-                if (!enr?.ecrans?.length) return prev;
-                const next = new Map(prev);
-                next.set(rowId, { ...enr, ecrans: [] });
-                return next;
-            });
-        }
-    };
+    const changeStepTool = (rowId: string, name: string) => patchDraft('outils', c => {
+        const previous = c.data.find(r => r.id === rowId)?.outil;
+        const data = c.data.map(r => r.id === rowId ? { ...r, outil: name } : r);
+        const old = c.enr.get(rowId);
+        if (name === previous || !old?.ecrans?.length) return { ...c, data };
+        const enr = new Map(c.enr); enr.set(rowId, { ...old, ecrans: [] });
+        return { ...c, data, enr };
+    });
 
-    const updateDraftEnrichment = (rowId: string, patch: Partial<TaskEnrichment>) => {
-        setDraftEnrichments(prev => {
-            const next = new Map(prev);
-            next.set(rowId, { ...(prev.get(rowId) ?? emptyEnrichment(rowId)), ...patch });
-            return next;
-        });
-    };
+    const updateDraftEnrichment = (s: EditSection, rowId: string, patch: Partial<TaskEnrichment>) => patchDraft(s, c => {
+        const enr = new Map(c.enr);
+        enr.set(rowId, { ...(c.enr.get(rowId) ?? emptyEnrichment(rowId)), ...patch });
+        return { ...c, enr };
+    });
 
     // ── Liens entre procédures : sortants enregistrés ici, entrants recalculés par le backend ──
     const [links, setLinks] = useState<ProcedureLinks | null>(null);
@@ -484,17 +543,6 @@ export default function ProcedureEditor({ procedure, hideHeader, onOpenProcedure
         if (activeSection === 'liens') loadLinks();
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [activeSection]);
-
-    const handleSaveLiens = async () => {
-        try {
-            await saveToDb(data, draftEnrichments, draftMeta);
-            setEnrichments(draftEnrichments);
-            setMeta(draftMeta);
-            setEditingLiens(false);
-            showSuccess('Liens enregistrés');
-            loadLinks();
-        } catch { /* handled */ }
-    };
 
     // ─── BPMN helpers ────────────────────────────────────────
     const handleGenerateBPMN = useCallback(async () => {
@@ -525,7 +573,7 @@ export default function ProcedureEditor({ procedure, hideHeader, onOpenProcedure
                 { ...meta, nom, category, recent_ai_changes: null },
             );
             setAiChangesDismissed(true);
-            afterSave(contentOf(data, enrichments, meta, bpmnXml));
+            afterSave(data, enrichments, meta, bpmnXml);
             showSuccess('Procédure sauvegardée');
         } catch (err: any) {
             showError(`Erreur : ${err.message}`);
@@ -603,48 +651,39 @@ export default function ProcedureEditor({ procedure, hideHeader, onOpenProcedure
         const diff = diffWorkflows(data, workflow);
         let xml: string | null = BPMN_PRESERVE_LAYOUT && bpmnXml && isLabelOnly(diff) ? applyLabelChanges(bpmnXml, diff) : null;
         setData(workflow);
-        setDraftData(workflow);
         if (!xml && workflow.length > 0) {
             try { xml = generateBPMNSimple(workflow, title); }
             catch (err: any) { showError(`Diagramme non régénéré : ${err.message || 'erreur inconnue'}`); }
             if (BPMN_PRESERVE_LAYOUT && xml && bpmnXml && !isEmptyDiff(diff)) showSuccess('Diagramme recalculé : sa mise en page manuelle a été réinitialisée.');
         }
         setBpmnXml(xml);
-        if (xml) editorRef.current?.importXml(xml);
-        if (newEnrichments?.size > 0) {
-            setEnrichments(prev => mergeEnrichments(prev, newEnrichments));
-            setDraftEnrichments(prev => mergeEnrichments(prev, newEnrichments));
-        }
-        if (procedureMetadata) {
-            setMeta(prev => readMeta(mergeProcedureMetadata(prev, procedureMetadata)));
-            setDraftMeta(prev => readMeta(mergeProcedureMetadata(prev, procedureMetadata)));
-        }
+        if (xml) { editorRef.current?.importXml(xml); canvasUnreadRef.current = false; }
+        if (newEnrichments?.size > 0) setEnrichments(prev => mergeEnrichments(prev, newEnrichments));
+        if (procedureMetadata) setMeta(prev => readMeta(mergeProcedureMetadata(prev, procedureMetadata)));
     }, [title, data, bpmnXml]);
 
     // ─── Lot 5 : points de restauration du chat, versions, points ouverts ──
     const takeSnapshot = () => ({ data, enrichments: new Map(enrichments), meta, bpmnXml });
     const restoreSnapshot = (raw: unknown) => {
         const snap = raw as ReturnType<typeof takeSnapshot>;
-        setData(snap.data); setDraftData(snap.data);
-        setEnrichments(snap.enrichments); setDraftEnrichments(snap.enrichments);
-        setMeta(snap.meta); setDraftMeta(snap.meta);
+        setData(snap.data); setEnrichments(snap.enrichments); setMeta(snap.meta);
         setBpmnXml(snap.bpmnXml);
-        if (snap.bpmnXml) editorRef.current?.importXml(snap.bpmnXml);
+        if (snap.bpmnXml) { editorRef.current?.importXml(snap.bpmnXml); canvasUnreadRef.current = false; }
     };
     const handleVersionRestored = (v: VersionDetail) => {
         const map = new Map<string, TaskEnrichment>(Object.entries(v.enrichments_json || {}) as [string, TaskEnrichment][]);
         const m = readMeta({ ...meta, ...(v.metadata || {}) });
         const rows = v.workflow_json || [];
         const xml = v.bpmn_xml || (rows.length ? generateBPMNSimple(rows, title) : null);
-        setData(rows); setDraftData(rows); setEnrichments(map); setDraftEnrichments(map); setMeta(m); setDraftMeta(m);
+        setData(rows); setEnrichments(map); setMeta(m);
         setBpmnXml(xml);
-        if (xml) editorRef.current?.importXml(xml);
-        showSuccess(`Version ${v.version} restaurée`);
+        if (xml) { editorRef.current?.importXml(xml); canvasUnreadRef.current = false; }
+        showSuccess(`Version ${v.version} rétablie dans l’éditeur. Enregistrez-la pour la remettre au référentiel.`);
     };
     const openPoints = readOpenPoints(meta);
     const updateOpenPoints = async (points: OpenPoint[]) => {
         const m = { ...meta, open_points: points };
-        setMeta(m); setDraftMeta(m);
+        setMeta(m);
         try { await saveToDb(data, enrichments, m); } catch { /* erreur déjà affichée */ }
     };
     const answerPoint = (point: OpenPoint, answer: string) => {
@@ -731,7 +770,13 @@ export default function ProcedureEditor({ procedure, hideHeader, onOpenProcedure
             )}
 
             {/* Circuit : campagne, RACI, soumettre / relire / valider (partagé avec le Studio) */}
-            <CircuitBar procedureId={procedure?.id} onSave={async () => { await saveToDb(data, enrichments, draftMeta); }} />
+            <CircuitBar procedureId={procedure?.id} onSave={async () => {
+                if (dirtySections.length > 0) {
+                    showError(`Terminez d’abord l’édition en cours (${dirtySections.map(s => SECTION_LABEL[s]).join(', ')}) : elle n’est pas encore enregistrée.`);
+                    return false;
+                }
+                await saveToDb(data, enrichments, meta);
+            }} />
 
             {/* Navigation sections */}
             <div className="flex-shrink-0 bg-white border-b border-slate-200 px-6">
@@ -740,8 +785,8 @@ export default function ProcedureEditor({ procedure, hideHeader, onOpenProcedure
                     <div role="tablist" aria-label="Vue de la procédure" className="flex min-w-0 w-full flex-wrap items-center md:w-auto md:flex-1">
                         {VIEWS.map(v => (
                             <button key={v.id} type="button" role="tab" aria-selected={activeSection === v.id} title={v.title}
-                                onClick={() => setActiveSection(v.id)} className={`py-3 text-sm ${tabClass(activeSection === v.id)}`}>
-                                {v.label}
+                                onClick={() => goTo(v.id)} className={`relative py-3 text-sm ${tabClass(activeSection === v.id)}`}>
+                                {v.label}{v.id === 'tableau' && <UnsavedDot on={draftDirty('tableau')} />}
                             </button>
                         ))}
                     </div>
@@ -766,9 +811,9 @@ export default function ProcedureEditor({ procedure, hideHeader, onOpenProcedure
                     <div className="flex min-w-0 flex-1 flex-wrap items-center">
                         <span className="pr-1.5 text-xs text-slate-400">Compléter</span>
                         {DETAILS.map(d => (
-                            <button key={d.id} type="button" onClick={() => setActiveSection(d.id)}
-                                className={`py-2 text-xs ${tabClass(activeSection === d.id)}`}>
-                                {d.label}
+                            <button key={d.id} type="button" onClick={() => goTo(d.id)}
+                                className={`relative py-2 text-xs ${tabClass(activeSection === d.id)}`}>
+                                {d.label}<UnsavedDot on={draftDirty(d.id as EditSection)} />
                             </button>
                         ))}
                     </div>
@@ -794,6 +839,28 @@ export default function ProcedureEditor({ procedure, hideHeader, onOpenProcedure
                         <div className="mt-2.5 flex flex-wrap gap-2">
                             <button type="button" disabled={saving}
                                 onClick={() => { void saveToDb(data, enrichments, meta, bpmnXml).then(() => showSuccess('Version du chat enregistrée au référentiel')).catch(() => { /* erreur affichée */ }); }}
+                                className="flex items-center gap-1.5 rounded-lg bg-petrole px-3 py-1.5 text-xs font-medium text-white hover:opacity-90 disabled:opacity-50">
+                                {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}Enregistrer au référentiel
+                            </button>
+                            <button type="button" onClick={backToReferential}
+                                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50">
+                                Revenir au référentiel
+                            </button>
+                        </div>
+                    </div>
+                )}
+
+                {/* Modifié dans l'éditeur (chat, logigramme, version rétablie) sans être enregistré : on le dit, on propose
+                    d'enregistrer ou de revenir au référentiel. Sur le logigramme, son propre bouton Enregistrer en tient lieu. */}
+                {contentDirty && !(chatPending && chatVersion) && activeSection !== 'diagramme' && (
+                    <div className="rounded-xl border border-petrole/30 bg-petrole-tint px-4 py-3">
+                        <p className="text-sm font-semibold text-slate-900">Version modifiée, pas encore enregistrée au référentiel.</p>
+                        <p className="mt-0.5 text-xs leading-relaxed text-slate-700">
+                            Relisez-la, puis enregistrez-la. Le référentiel reste inchangé d’ici là.
+                        </p>
+                        <div className="mt-2.5 flex flex-wrap gap-2">
+                            <button type="button" disabled={saving}
+                                onClick={() => { void saveToDb(data, enrichments, meta, bpmnXml).then(() => showSuccess('Version enregistrée au référentiel')).catch(() => { /* erreur affichée */ }); }}
                                 className="flex items-center gap-1.5 rounded-lg bg-petrole px-3 py-1.5 text-xs font-medium text-white hover:opacity-90 disabled:opacity-50">
                                 {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}Enregistrer au référentiel
                             </button>
@@ -880,20 +947,20 @@ export default function ProcedureEditor({ procedure, hideHeader, onOpenProcedure
                         <div className="flex items-center justify-between gap-3">
                             <div>
                                 <h3 className="text-base font-bold text-slate-800">Tableau des étapes</h3>
-                                {editingTableau && <p className="text-xs text-slate-500">Le logigramme suit le tableau à l’enregistrement.</p>}
+                                {!!drafts.tableau && <p className="text-xs text-slate-500">Le logigramme suit le tableau à l’enregistrement.</p>}
                             </div>
                             <EditBtn
-                                editing={editingTableau}
-                                onEdit={() => { setDraftData([...data]); setDraftEnrichments(new Map(enrichments)); setEditingTableau(true); }}
-                                onSave={handleSaveTableau}
+                                editing={!!drafts.tableau}
+                                onEdit={() => startEdit('tableau')}
+                                onSave={() => void saveSection('tableau', 'Tableau enregistré')}
                             />
                         </div>
                         <ProcessTable
-                            data={editingTableau ? draftData : data}
-                            enrichments={editingTableau ? draftEnrichments : enrichments}
-                            processTitle={title} hideTitle readOnly={!editingTableau}
-                            onDataChange={setDraftData}
-                            onEnrichmentsChange={setDraftEnrichments}
+                            data={draftData('tableau')}
+                            enrichments={draftEnr('tableau')}
+                            processTitle={title} hideTitle readOnly={!!!drafts.tableau}
+                            onDataChange={setDraftData('tableau')}
+                            onEnrichmentsChange={setDraftEnr('tableau')}
                             onShowSuccess={showSuccess}
                             highlightedRowIds={aiChangedStepIds}
                         />
@@ -913,9 +980,9 @@ export default function ProcedureEditor({ procedure, hideHeader, onOpenProcedure
                         <div className="flex items-center justify-between">
                             <h3 className="text-base font-bold text-slate-800">Caractéristiques</h3>
                             <EditBtn
-                                editing={editingCaract}
-                                onEdit={() => { setDraftMeta({ ...meta }); setEditingCaract(true); }}
-                                onSave={handleSaveCaract}
+                                editing={!!drafts.caracteristiques}
+                                onEdit={() => startEdit('caracteristiques')}
+                                onSave={() => void saveSection('caracteristiques', 'Caractéristiques enregistrées')}
                             />
                         </div>
 
@@ -933,21 +1000,21 @@ export default function ProcedureEditor({ procedure, hideHeader, onOpenProcedure
                                         {aiChangedFields.has(key) && <span className="ml-1 rounded-full bg-amber-400 px-1 text-[9px] font-bold text-white align-top">IA</span>}
                                     </dt>
                                     <dd className="flex-1">
-                                        {!editingCaract ? (
+                                        {!!!drafts.caracteristiques ? (
                                             <p className="text-sm text-slate-800 whitespace-pre-wrap leading-relaxed">
                                                 {(meta as any)[key] || <span className="text-slate-400 italic">Non renseigné</span>}
                                             </p>
                                         ) : multiline ? (
                                             <textarea
-                                                value={(draftMeta as any)[key] || ''}
-                                                onChange={e => setDraftMeta(d => ({ ...d, [key]: e.target.value }))}
+                                                value={(draftMetaOf('caracteristiques') as any)[key] || ''}
+                                                onChange={e => setDraftMeta('caracteristiques', d => ({ ...d, [key]: e.target.value }))}
                                                 placeholder={placeholder} rows={3}
                                                 className="w-full text-sm px-3 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-300 resize-none leading-relaxed"
                                             />
                                         ) : (
                                             <input type="text"
-                                                value={(draftMeta as any)[key] || ''}
-                                                onChange={e => setDraftMeta(d => ({ ...d, [key]: e.target.value }))}
+                                                value={(draftMetaOf('caracteristiques') as any)[key] || ''}
+                                                onChange={e => setDraftMeta('caracteristiques', d => ({ ...d, [key]: e.target.value }))}
                                                 placeholder={placeholder}
                                                 className="w-full text-sm px-3 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-300"
                                             />
@@ -985,36 +1052,36 @@ export default function ProcedureEditor({ procedure, hideHeader, onOpenProcedure
                                 {aiChangedFields.has('regles_gestion') && <span className="rounded-full bg-amber-400 px-1.5 py-0.5 text-[9px] font-bold text-white">IA</span>}
                             </h3>
                             <EditBtn
-                                editing={editingQualite}
-                                onEdit={() => { setDraftMeta({ ...meta, regles_gestion: [...meta.regles_gestion] }); setEditingQualite(true); }}
-                                onSave={handleSaveQualite}
+                                editing={!!drafts.qualite}
+                                onEdit={() => startEdit('qualite')}
+                                onSave={() => void saveSection('qualite', 'Règles de gestion enregistrées')}
                             />
                         </div>
 
                         <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
-                            {(editingQualite ? draftMeta.regles_gestion : meta.regles_gestion).length === 0 && !editingQualite && (
+                            {draftMetaOf('qualite').regles_gestion.length === 0 && !!!drafts.qualite && (
                                 <div className="px-5 py-10 text-center text-slate-400 text-sm italic">
                                     Aucune règle de gestion définie.
                                 </div>
                             )}
 
                             <div className="divide-y divide-slate-100">
-                                {(editingQualite ? draftMeta.regles_gestion : meta.regles_gestion).map((regle, i) => (
+                                {draftMetaOf('qualite').regles_gestion.map((regle, i) => (
                                     <div key={i} className="flex items-center gap-3 px-5 py-3">
                                         <span className="flex-shrink-0 w-6 h-6 bg-blue-100 text-blue-700 rounded-full flex items-center justify-center text-xs font-bold">
                                             {i + 1}
                                         </span>
-                                        {editingQualite ? (
+                                        {!!drafts.qualite ? (
                                             <>
                                                 <input type="text" value={regle}
-                                                    onChange={e => setDraftMeta(d => ({
+                                                    onChange={e => setDraftMeta('qualite', d => ({
                                                         ...d,
                                                         regles_gestion: d.regles_gestion.map((r, j) => j === i ? e.target.value : r),
                                                     }))}
                                                     className="flex-1 text-sm px-3 py-1.5 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-300"
                                                 />
                                                 <button type="button"
-                                                    onClick={() => setDraftMeta(d => ({
+                                                    onClick={() => setDraftMeta('qualite', d => ({
                                                         ...d,
                                                         regles_gestion: d.regles_gestion.filter((_, j) => j !== i),
                                                     }))}
@@ -1029,13 +1096,13 @@ export default function ProcedureEditor({ procedure, hideHeader, onOpenProcedure
                                 ))}
                             </div>
 
-                            {editingQualite && (
+                            {!!drafts.qualite && (
                                 <div className="px-5 py-3 border-t border-dashed border-slate-200 flex gap-2">
                                     <input type="text" value={newRegle}
                                         onChange={e => setNewRegle(e.target.value)}
                                         onKeyDown={e => {
                                             if (e.key === 'Enter' && newRegle.trim()) {
-                                                setDraftMeta(d => ({ ...d, regles_gestion: [...d.regles_gestion, newRegle.trim()] }));
+                                                setDraftMeta('qualite', d => ({ ...d, regles_gestion: [...d.regles_gestion, newRegle.trim()] }));
                                                 setNewRegle('');
                                             }
                                         }}
@@ -1045,7 +1112,7 @@ export default function ProcedureEditor({ procedure, hideHeader, onOpenProcedure
                                     <button type="button" disabled={!newRegle.trim()}
                                         onClick={() => {
                                             if (newRegle.trim()) {
-                                                setDraftMeta(d => ({ ...d, regles_gestion: [...d.regles_gestion, newRegle.trim()] }));
+                                                setDraftMeta('qualite', d => ({ ...d, regles_gestion: [...d.regles_gestion, newRegle.trim()] }));
                                                 setNewRegle('');
                                             }
                                         }}
@@ -1099,9 +1166,9 @@ export default function ProcedureEditor({ procedure, hideHeader, onOpenProcedure
                             <div className={`bg-white border border-slate-200 rounded-xl overflow-hidden ${editorFullscreen ? 'fixed inset-4 z-50 shadow-2xl' : ''}`}>
                                 <div className="flex items-center justify-between px-4 py-2.5 border-b border-slate-100 bg-slate-50">
                                     <span className="text-xs font-semibold text-slate-500">
-                                        {editingDiagramme
-                                            ? <span className="text-blue-600">Mode édition</span>
-                                            : 'Mode lecture'}
+                                        {contentDirty
+                                            ? <span className="text-petrole">Modifications pas encore enregistrées au référentiel</span>
+                                            : editingDiagramme ? <span className="text-blue-600">Mode édition</span> : 'Mode lecture'}
                                     </span>
                                     <div className="flex items-center gap-1.5">
                                         <button type="button" onClick={handleSaveDiagramme} disabled={saving}
@@ -1129,7 +1196,7 @@ export default function ProcedureEditor({ procedure, hideHeader, onOpenProcedure
                                     <BpmnEditor
                                         ref={editorRef}
                                         initialXml={bpmnXml}
-                                        onChange={xml => setBpmnXml(xml)}
+                                        onChange={xml => { setBpmnXml(xml); setCanvasChanged(true); canvasUnreadRef.current = true; }}
                                         onError={showError}
                                         onReady={() => { }}
                                         onModelerReady={m => { modelerRef.current = m; }}
@@ -1167,9 +1234,9 @@ export default function ProcedureEditor({ procedure, hideHeader, onOpenProcedure
                         <div className="flex items-center justify-between">
                             <h3 className="text-base font-bold text-slate-800">Descriptions des étapes</h3>
                             <EditBtn
-                                editing={editingDescriptions}
-                                onEdit={() => { setDraftEnrichments(new Map(enrichments)); setEditingDescriptions(true); }}
-                                onSave={handleSaveDescriptions}
+                                editing={!!drafts.descriptions}
+                                onEdit={() => startEdit('descriptions')}
+                                onSave={() => void saveSection('descriptions', 'Descriptions enregistrées')}
                             />
                         </div>
 
@@ -1180,7 +1247,7 @@ export default function ProcedureEditor({ procedure, hideHeader, onOpenProcedure
                         ) : (
                             <div className="space-y-3">
                                 {data.map((row, idx) => {
-                                    const enr = (editingDescriptions ? draftEnrichments : enrichments).get(row.id);
+                                    const enr = draftEnr('descriptions').get(row.id);
                                     const isAiChanged = aiChangedStepIds.has(row.id);
                                     return (
                                         <div key={row.id} className={`bg-white rounded-xl border overflow-hidden ${isAiChanged ? 'border-amber-300' : 'border-slate-200'}`}>
@@ -1197,7 +1264,7 @@ export default function ProcedureEditor({ procedure, hideHeader, onOpenProcedure
                                                 )}
                                             </div>
                                             <div className="px-5 py-4">
-                                                {!editingDescriptions ? (
+                                                {!!!drafts.descriptions ? (
                                                     <>
                                                         <p className="text-sm text-slate-700 whitespace-pre-wrap leading-relaxed">
                                                             {enr?.descriptif || <span className="text-slate-400 italic">Aucune description</span>}
@@ -1206,12 +1273,12 @@ export default function ProcedureEditor({ procedure, hideHeader, onOpenProcedure
                                                     </>
                                                 ) : (
                                                     <textarea
-                                                        value={draftEnrichments.get(row.id)?.descriptif || ''}
+                                                        value={draftEnr('descriptions').get(row.id)?.descriptif || ''}
                                                         onChange={e => {
-                                                            const cur = draftEnrichments.get(row.id) ?? emptyEnrichment(row.id);
-                                                            const next = new Map(draftEnrichments);
+                                                            const cur = draftEnr('descriptions').get(row.id) ?? emptyEnrichment(row.id);
+                                                            const next = new Map(draftEnr('descriptions'));
                                                             next.set(row.id, { ...cur, descriptif: e.target.value });
-                                                            setDraftEnrichments(next);
+                                                            setDraftEnr('descriptions')(next);
                                                         }}
                                                         placeholder={`Description de l'étape "${row.étape}"…`}
                                                         rows={4}
@@ -1235,9 +1302,9 @@ export default function ProcedureEditor({ procedure, hideHeader, onOpenProcedure
                         <div className="flex items-center justify-between">
                             <h3 className="text-base font-bold text-slate-800">Applicatifs par étape</h3>
                             <EditBtn
-                                editing={editingOutils}
-                                onEdit={() => { setDraftData([...data]); setDraftEnrichments(new Map(enrichments)); setEditingOutils(true); }}
-                                onSave={handleSaveOutils}
+                                editing={!!drafts.outils}
+                                onEdit={() => startEdit('outils')}
+                                onSave={() => void saveSection('outils', 'Applicatifs enregistrés')}
                             />
                         </div>
 
@@ -1259,7 +1326,7 @@ export default function ProcedureEditor({ procedure, hideHeader, onOpenProcedure
                                         </tr>
                                     </thead>
                                     <tbody className="divide-y divide-slate-100">
-                                        {(editingOutils ? draftData : data).map((row, idx) => (
+                                        {draftData('outils').map((row, idx) => (
                                             <tr key={row.id} className={aiChangedStepIds.has(row.id) ? 'bg-amber-50 border-l-4 border-l-amber-400' : 'hover:bg-slate-50/50 transition-colors'}>
                                                 <td className="px-4 py-3 text-xs text-slate-400 font-mono">
                                                     {idx + 1}
@@ -1270,7 +1337,7 @@ export default function ProcedureEditor({ procedure, hideHeader, onOpenProcedure
                                                 </td>
                                                 <td className="px-4 py-3 text-slate-500 text-xs">{row.acteur || '—'}</td>
                                                 <td className="px-4 py-3">
-                                                    {!editingOutils ? (
+                                                    {!!!drafts.outils ? (
                                                         <span className={row.outil
                                                             ? 'text-slate-800 bg-slate-100 px-2 py-0.5 rounded text-xs font-medium'
                                                             : 'text-slate-400 italic text-xs'}>
@@ -1287,9 +1354,9 @@ export default function ProcedureEditor({ procedure, hideHeader, onOpenProcedure
                                                 <td className="px-4 py-3">
                                                     <StepScreensPicker
                                                         toolName={row.outil || ''}
-                                                        value={(editingOutils ? draftEnrichments : enrichments).get(row.id)?.ecrans ?? []}
-                                                        onChange={ids => updateDraftEnrichment(row.id, { ecrans: ids })}
-                                                        readOnly={!editingOutils}
+                                                        value={draftEnr('outils').get(row.id)?.ecrans ?? []}
+                                                        onChange={ids => updateDraftEnrichment('outils', row.id, { ecrans: ids })}
+                                                        readOnly={!!!drafts.outils}
                                                     />
                                                 </td>
                                                 <td className="px-4 py-3">
@@ -1318,9 +1385,9 @@ export default function ProcedureEditor({ procedure, hideHeader, onOpenProcedure
                         <div className="flex items-center justify-between">
                             <h3 className="text-base font-bold text-slate-800">Liens avec d'autres process</h3>
                             <EditBtn
-                                editing={editingLiens}
-                                onEdit={() => { setDraftEnrichments(new Map(enrichments)); setDraftMeta(meta); setEditingLiens(true); }}
-                                onSave={handleSaveLiens}
+                                editing={!!drafts.liens}
+                                onEdit={() => startEdit('liens')}
+                                onSave={() => void saveSection('liens', 'Liens enregistrés')}
                             />
                         </div>
 
@@ -1329,11 +1396,11 @@ export default function ProcedureEditor({ procedure, hideHeader, onOpenProcedure
                             <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide">Prérequis de cette procédure</p>
                             <ProcessLinksEditor
                                 types={['necessite']}
-                                value={(((editingLiens ? draftMeta : meta).necessite as string[] | undefined) ?? [])
+                                value={((draftMetaOf('liens').necessite as string[] | undefined) ?? [])
                                     .map(cible => ({ type: 'necessite' as const, cible }))}
-                                onChange={items => setDraftMeta(prev => ({ ...prev, necessite: items.map(i => i.cible) }))}
+                                onChange={items => setDraftMeta('liens', prev => ({ ...prev, necessite: items.map(i => i.cible) }))}
                                 excludeSessionId={procedure.session_id}
-                                readOnly={!editingLiens}
+                                readOnly={!!!drafts.liens}
                             />
                         </div>
 
@@ -1341,8 +1408,8 @@ export default function ProcedureEditor({ procedure, hideHeader, onOpenProcedure
                         <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
                             <p className="px-5 pt-4 pb-2 text-xs font-semibold text-slate-500 uppercase tracking-wide">Liens posés sur les étapes</p>
                             {(() => {
-                                const source = editingLiens ? draftEnrichments : enrichments;
-                                const rows = editingLiens ? data : data.filter(r => source.get(r.id)?.liens?.length);
+                                const source = draftEnr('liens');
+                                const rows = !!drafts.liens ? data : data.filter(r => source.get(r.id)?.liens?.length);
                                 if (rows.length === 0) {
                                     return <p className="px-5 pb-4 text-xs text-slate-400 italic">Aucun lien posé sur les étapes.</p>;
                                 }
@@ -1357,9 +1424,9 @@ export default function ProcedureEditor({ procedure, hideHeader, onOpenProcedure
                                                     <ProcessLinksEditor
                                                         types={['fait_appel_a', 'declenche']}
                                                         value={source.get(row.id)?.liens ?? []}
-                                                        onChange={items => updateDraftEnrichment(row.id, { liens: items as StepLink[] })}
+                                                        onChange={items => updateDraftEnrichment('liens', row.id, { liens: items as StepLink[] })}
                                                         excludeSessionId={procedure.session_id}
-                                                        readOnly={!editingLiens}
+                                                        readOnly={!!!drafts.liens}
                                                     />
                                                 </div>
                                             </div>
