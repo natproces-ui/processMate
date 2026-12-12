@@ -30,6 +30,8 @@ import { Procedure } from '@/lib/orchestrationApi';
 import { orchestrationApi } from '@/lib/orchestrationApi';
 import ToolPicker from '@/components/orchestration/ToolPicker';
 import ToolDetailPanel from '@/components/orchestration/ToolDetailPanel';
+import ToolChips from '@/components/orchestration/ToolChips';
+import { splitToolNames } from '@/lib/toolsApi';
 import StepScreensPicker from '@/components/orchestration/StepScreensPicker';
 import ProcessLinksEditor from '@/components/orchestration/ProcessLinksEditor';
 import ProcessChainView from '@/components/orchestration/ProcessChainView';
@@ -1205,11 +1207,9 @@ export default function ProcedureEditor({ procedure, hideHeader, onOpenProcedure
                                                 <td className="px-4 py-3 text-slate-500 text-xs">{row.acteur || '—'}</td>
                                                 <td className="px-4 py-3">
                                                     {!editable ? (
-                                                        <span className={row.outil
-                                                            ? 'text-slate-800 bg-slate-100 px-2 py-0.5 rounded text-xs font-medium'
-                                                            : 'text-slate-400 italic text-xs'}>
-                                                            {row.outil || 'Non renseigné'}
-                                                        </span>
+                                                        row.outil
+                                                            ? <ToolChips names={splitToolNames(row.outil)} />
+                                                            : <span className="text-slate-400 italic text-xs">Non renseigné</span>
                                                     ) : (
                                                         <ToolPicker
                                                             value={row.outil || ''}

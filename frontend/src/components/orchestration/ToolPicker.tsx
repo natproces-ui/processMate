@@ -15,7 +15,8 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { Search, Plus, X } from 'lucide-react';
-import { toolsApi, type Tool } from '@/lib/toolsApi';
+import { toolsApi, splitToolNames, joinToolNames, normToolName, type Tool } from '@/lib/toolsApi';
+import ToolChips from '@/components/orchestration/ToolChips';
 
 interface ToolPickerProps {
     value: string;
@@ -58,12 +59,13 @@ export default function ToolPicker({ value, onChange, placeholder, className }: 
     const select = async (name: string) => {
         setSaving(true);
         try {
+            // Une étape peut utiliser plusieurs applicatifs : le choix s'ajoute à ceux de l'étape
             const res = await toolsApi.createOrGet(name.trim());
-            onChange(res.tool.name);
+            onChange(joinToolNames([...splitToolNames(value), res.tool.name]));
         } catch {
             // Le référentiel est indisponible — ne pas bloquer l'utilisateur, on garde
             // au moins la saisie telle quelle plutôt que de perdre l'information.
-            onChange(name.trim());
+            onChange(joinToolNames([...splitToolNames(value), name.trim()]));
         } finally {
             setSaving(false);
             setOpen(false);
@@ -72,6 +74,9 @@ export default function ToolPicker({ value, onChange, placeholder, className }: 
     };
 
     const exactMatch = results.some(t => t.name.toLowerCase() === query.trim().toLowerCase());
+    const current = splitToolNames(value);
+    const already = new Set(current.map(normToolName));
+    const remove = (name: string) => onChange(joinToolNames(current.filter(n => n !== name)));
 
     return (
         <div ref={containerRef} className={`relative ${className ?? ''}`}>
@@ -96,7 +101,7 @@ export default function ToolPicker({ value, onChange, placeholder, className }: 
                             <div className="px-3 py-2 text-xs text-gray-400">Recherche…</div>
                         ) : (
                             <>
-                                {results.map(t => (
+                                {results.filter(t => !already.has(normToolName(t.name))).map(t => (
                                     <button key={t.id} type="button" onClick={() => select(t.name)}
                                         disabled={saving}
                                         className="w-full px-3 py-2 text-left text-sm hover:bg-blue-50 flex items-center gap-2 border-b border-gray-50 last:border-b-0 disabled:opacity-50">
@@ -119,13 +124,17 @@ export default function ToolPicker({ value, onChange, placeholder, className }: 
                 </div>
             ) : (
                 // Double-clic, pas simple clic : la recherche-ou-création ne doit se
-                // déclencher que pour ajouter/changer un outil, pas au moindre clic sur
+                // déclencher que pour ajouter un outil, pas au moindre clic sur
                 // une case déjà remplie — un simple clic ne fait donc rien ici.
-                <button type="button" onDoubleClick={() => setOpen(true)}
-                    title="Double-cliquez pour choisir ou créer un applicatif"
-                    className="w-full text-left px-2.5 py-1.5 text-sm border border-gray-200 rounded-lg hover:border-blue-300 hover:bg-blue-50/50 transition-colors truncate">
-                    {value || <span className="text-gray-400 italic">{placeholder ?? 'Choisir un applicatif… (double-clic)'}</span>}
-                </button>
+                // La croix d'une pastille retire cet applicatif de l'étape.
+                <div role="button" tabIndex={0} onDoubleClick={() => setOpen(true)} aria-label={current.length ? `Applicatifs : ${current.join(", ")}. Double-cliquez pour en ajouter` : "Choisir un applicatif (double-clic)"}
+                    onKeyDown={e => { if (e.key === 'Enter') setOpen(true); }}
+                    title={current.length ? 'Double-cliquez pour ajouter un applicatif' : 'Double-cliquez pour choisir ou créer un applicatif'}
+                    className="w-full min-h-[34px] text-left px-1.5 py-1 text-sm border border-gray-200 rounded-lg hover:border-blue-300 hover:bg-blue-50/50 transition-colors flex items-center cursor-default">
+                    {current.length
+                        ? <ToolChips names={current} onRemove={remove} />
+                        : <span className="px-1 text-gray-400 italic truncate">{placeholder ?? 'Choisir un applicatif… (double-clic)'}</span>}
+                </div>
             )}
         </div>
     );

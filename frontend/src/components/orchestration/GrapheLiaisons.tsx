@@ -1,6 +1,7 @@
 'use client';
 
 import { useMemo, useRef, useState } from 'react';
+import { splitToolNames } from '@/lib/toolsApi';
 import { RotateCcw, ZoomIn, ZoomOut } from 'lucide-react';
 import type { Procedure } from '@/lib/orchestrationApi';
 
@@ -68,9 +69,7 @@ function buildGraph(procedures: Procedure[]): { nodes: ToolNode[]; edges: ToolEd
 
   for (const proc of procedures) {
     const steps = ((proc as any).workflow_json || []) as any[];
-    for (const step of steps) {
-      const outil = (step.outil || '').trim();
-      if (!outil) continue;
+    for (const step of steps) for (const outil of splitToolNames(step.outil)) {
       if (!toolMap.has(outil)) toolMap.set(outil, { pids: new Set(), pinfo: new Map(), etapes: 0 });
       const t = toolMap.get(outil)!;
       t.pids.add(proc.id);

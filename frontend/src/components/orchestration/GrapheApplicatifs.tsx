@@ -1,6 +1,7 @@
 'use client';
 
 import { useMemo, useRef, useState } from 'react';
+import { splitToolNames } from '@/lib/toolsApi';
 import { RotateCcw, Search, ZoomIn, ZoomOut } from 'lucide-react';
 import type { Procedure } from '@/lib/orchestrationApi';
 
@@ -100,9 +101,7 @@ function extractTools(procedures: Procedure[]): ToolData[] {
 
   for (const proc of procedures) {
     const steps = ((proc as any).workflow_json || []) as any[];
-    for (const step of steps) {
-      const outil = (step.outil || '').trim();
-      if (!outil) continue;
+    for (const step of steps) for (const outil of splitToolNames(step.outil)) {
       if (!map.has(outil)) map.set(outil, { procs: new Map(), totalEtapes: 0 });
       const t = map.get(outil)!;
       if (!t.procs.has(proc.id)) {

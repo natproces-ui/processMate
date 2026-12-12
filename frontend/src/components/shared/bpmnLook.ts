@@ -26,6 +26,15 @@ export async function loadPmRenderModules(): Promise<{ laneHeaderModule: any; li
     // ── Couleur lane externe ──────────────────────────────
     const LANE_EXTERNE_COLOR = '#94a3b8'; // slate-400, unique pour tous les acteurs externes
 
+    // ── Plusieurs applicatifs sur une étape (« DOCKFLOW, E-trade ») ──
+    // Le nom de la forme garde la liste entière (relue telle quelle) ; l'affichage en montre deux, puis « +N ».
+    const toolNames = (v: string) => v.split(/s*[,;]s*/).map(s => s.trim()).filter(Boolean);
+    const shortToolLabel = (v: string) => { const n = toolNames(v); return n.length > 2 ? `${n.slice(0, 2).join(', ')} +${n.length - 2}` : n.join(', '); };
+    const addTitle = (parent: SVGElement, full: string) => {
+        if (toolNames(full).length < 2) return;
+        const t = svgCreate('title') as SVGTitleElement; t.textContent = full; parent.appendChild(t);
+    };
+
     // ── Couleur outil HOPEX ──────────────────────────────
     const TOOL_COLOR = '#1a7a5e';   // vert foncé style HOPEX
     const TOOL_STROKE = '#1a7a5e';
@@ -127,7 +136,8 @@ export async function loadPmRenderModules(): Promise<{ laneHeaderModule: any; li
                 const w = element.width || 220;
                 const h = element.height || 60;
                 const label = element.businessObject?.name || '';
-                const color = colorForTool(label);
+                const names = toolNames(label);
+                const color = colorForTool(names[0] || label);
 
                 const capsule = svgCreate('rect') as SVGRectElement;
                 svgAttr(capsule, {
@@ -153,8 +163,20 @@ export async function loadPmRenderModules(): Promise<{ laneHeaderModule: any; li
                     'text-anchor': 'middle', 'dominant-baseline': 'central',
                     'pointer-events': 'none',
                 });
-                text.textContent = label;
+                // une ligne par applicatif, trois au plus (deux puis « +N » au-delà)
+                const lines = names.length > 3 ? [...names.slice(0, 2), `+${names.length - 2}`] : names.length ? names : [label];
+                if (lines.length > 1) {
+                    svgAttr(text, { 'font-size': '12', y: h / 2 + 1 - (lines.length - 1) * 7.5 });
+                    lines.forEach((l, i) => {
+                        const ts = svgCreate('tspan') as SVGTSpanElement;
+                        svgAttr(ts, { x: w / 2 + 8, dy: i ? '15' : '0' });
+                        ts.textContent = l; text.appendChild(ts);
+                    });
+                } else {
+                    text.textContent = lines[0];
+                }
                 parentNode.appendChild(text);
+                addTitle(parentNode, label);
 
                 return parentNode as any;
             }
@@ -196,7 +218,8 @@ export async function loadPmRenderModules(): Promise<{ laneHeaderModule: any; li
                 parentNode.appendChild(gearGroup);
 
                 // Texte noir — à droite de la roue (roue ~11px large)
-                const label = element.businessObject?.name || '';
+                const fullLabel = element.businessObject?.name || '';
+                const label = shortToolLabel(fullLabel) || fullLabel;
                 const text = svgCreate('text') as SVGTextElement;
                 svgAttr(text, {
                     x: 22,
@@ -219,6 +242,7 @@ export async function loadPmRenderModules(): Promise<{ laneHeaderModule: any; li
                     stroke: 'none',
                 });
                 parentNode.appendChild(hitbox);
+                addTitle(parentNode, fullLabel);
 
                 return parentNode as any;
             }

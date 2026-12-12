@@ -242,11 +242,12 @@ export function parseWorkflowFromModeler(
         }));
 
         const tools = toolsByTask.get(elId) ?? [];
-        if (tools.length > 1) {
-            warnings.push(
-                `« ${rawName || newId} » est liée à plusieurs applicatifs (${tools.join(', ')}) — ` +
-                `seul le premier a été gardé, le champ applicatif du tableau reste unique pour le moment.`,
-            );
+        // Une étape peut utiliser plusieurs applicatifs : une forme qui en cite plusieurs (« DOCKFLOW, E-trade »),
+        // ou plusieurs formes reliées à la même tâche, tout est gardé, sans doublon.
+        const toolList: string[] = [];
+        for (const t of tools) for (const n of t.split(/s*[,;]s*/)) {
+            const k = n.trim().replace(/s+/g, ' ').toLowerCase();
+            if (k && !toolList.some(x => x.trim().replace(/s+/g, ' ').toLowerCase() === k)) toolList.push(n.trim());
         }
         // Limite connue, assumée : si un outil existait déjà sur cette ligne et
         // qu'aucune association Tool_ n'est trouvée sur le canevas (lien supprimé à la
@@ -256,7 +257,7 @@ export function parseWorkflowFromModeler(
         // par le tableau pour le vider. Choix délibéré (priorité à "ne rien détruire"
         // sur "refléter chaque édition du canevas"), pas un oubli — à revoir si ça
         // s'avère gênant en usage réel.
-        const outil = tools[0] ?? oldRow?.outil ?? '';
+        const outil = toolList.length ? toolList.join(', ') : (oldRow?.outil ?? '');
 
         // Gateway : le générateur écrit condition (ou à défaut étape) dans le `name`
         // XML — étape n'est donc pas récupérable séparément pour un gateway déjà

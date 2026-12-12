@@ -9,6 +9,8 @@ import ToolPicker from '@/components/orchestration/ToolPicker';
 import ToolDetailPanel from '@/components/orchestration/ToolDetailPanel';
 import { Settings2 } from 'lucide-react';
 import { ScreenHoverTarget } from '@/components/orchestration/ScreenHover';
+import ToolChips from '@/components/orchestration/ToolChips';
+import { splitToolNames } from '@/lib/toolsApi';
 
 /** Types d'étape : la valeur reste celle du logigramme (BPMN), le libellé est en français */
 export const BPMN_TYPES: [string, string][] = [
@@ -444,7 +446,7 @@ export default function Table({
                                                 <div className="flex items-center gap-1">
                                                     <div className="flex-1 min-w-0">
                                                         {readOnly
-                                                            ? <span className="block px-2 py-1">{row.outil || <span className="text-neutral-400">-</span>}</span>
+                                                            ? <span className="block px-2 py-1">{row.outil ? <ToolChips names={splitToolNames(row.outil)} /> : <span className="text-neutral-400">-</span>}</span>
                                                             : <ToolPicker value={row.outil} onChange={name => handleChange(i, 'outil', name)} />}
                                                     </div>
                                                     {row.outil && (

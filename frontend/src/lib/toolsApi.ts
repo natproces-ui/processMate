@@ -37,6 +37,8 @@ export interface ToolScreen {
   /** Page de l'écran (HTML sans script), dessinée dans la charte de l'applicatif. */
   html?: string | null;
   fields: ToolScreenField[];
+  /** applicatif de l'écran, quand une étape en a plusieurs (fiches réunies) */
+  tool_name?: string;
 }
 
 export type ToolCodeType = 'transaction' | 'produit' | 'erreur' | 'informatique';
@@ -101,6 +103,21 @@ export interface ToolInventory {
   unreferenced: { name: string; etapes: number; procedures: number }[];
   /** écritures d'un même nom (casse, espaces, ponctuation, @) ; tool_id null = hors référentiel */
   variants: { name: string; tool_id: string | null; etapes: number }[][];
+}
+
+/** Les applicatifs d'une étape : « outil » en cite un ou plusieurs, séparés par une virgule (« DOCKFLOW, E-trade »).
+ *  Le « / » n'est pas un séparateur ici : des noms du référentiel en contiennent (« Outil gel des avoirs / PPE »). */
+export function splitToolNames(value: string | null | undefined): string[] {
+  const seen = new Set<string>();
+  return (value ?? '').split(/s*[,;]s*/).map(s => s.trim()).filter(s => {
+    const k = normToolName(s);
+    if (!k || seen.has(k)) return false;
+    seen.add(k); return true;
+  });
+}
+
+export function joinToolNames(names: string[]): string {
+  return splitToolNames(names.join(', ')).join(', ');
 }
 
 /** Nom comparable : « Share  point » et « share point » désignent le même applicatif. */

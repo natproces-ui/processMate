@@ -12,7 +12,7 @@
 
 import { useEffect, useState } from 'react';
 import { ClipboardList, Code2, Database, Loader2, Monitor, X } from 'lucide-react';
-import { toolsApi, type ToolDetail } from '@/lib/toolsApi';
+import { toolsApi, splitToolNames, type ToolDetail } from '@/lib/toolsApi';
 
 interface Props {
     toolName: string;
@@ -34,6 +34,10 @@ export default function ToolQuickCard({ toolName, anchor, onClose, onManage }: P
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
     const [missing, setMissing] = useState(false);
+    // plusieurs applicatifs sur l'étape : on passe de l'un à l'autre
+    const names = splitToolNames(toolName);
+    const [current, setCurrent] = useState(names[0] ?? toolName);
+    useEffect(() => { setCurrent(splitToolNames(toolName)[0] ?? toolName); }, [toolName]);
 
     useEffect(() => {
         let cancelled = false;
@@ -41,7 +45,7 @@ export default function ToolQuickCard({ toolName, anchor, onClose, onManage }: P
         (async () => {
             try {
                 // Consulter ne crée rien : absent du référentiel, la carte le dit
-                const tool = await toolsApi.findByName(toolName);
+                const tool = await toolsApi.findByName(current);
                 if (cancelled) return;
                 if (!tool) { setMissing(true); return; }
                 const d = await toolsApi.getDetail(tool.id);
@@ -53,7 +57,7 @@ export default function ToolQuickCard({ toolName, anchor, onClose, onManage }: P
             }
         })();
         return () => { cancelled = true; };
-    }, [toolName]);
+    }, [current]);
 
     // Échap ferme la carte, comme un clic à côté
     useEffect(() => {
@@ -81,7 +85,15 @@ export default function ToolQuickCard({ toolName, anchor, onClose, onManage }: P
                 <div className="px-3.5 py-2.5 border-b border-gray-100 flex items-center justify-between gap-2 bg-gray-50">
                     <div className="min-w-0">
                         <p className="text-[10px] font-bold uppercase tracking-wider text-gray-400">Applicatif</p>
-                        <p className="font-bold text-gray-900 text-sm truncate">{toolName}</p>
+                        <p className="font-bold text-gray-900 text-sm truncate">{current}</p>
+                        {names.length > 1 && (
+                            <div className="flex flex-wrap gap-1 mt-1">
+                                {names.map(n => (
+                                    <button key={n} type="button" onClick={() => setCurrent(n)}
+                                        className={`px-1.5 py-0.5 rounded text-[11px] font-medium ${n === current ? 'bg-[#0B6E80] text-white' : 'bg-gray-200 text-gray-600 hover:bg-gray-300'}`}>{n}</button>
+                                ))}
+                            </div>
+                        )}
                     </div>
                     <button type="button" onClick={onClose} className="shrink-0 p-1 hover:bg-gray-200 rounded">
                         <X className="w-3.5 h-3.5 text-gray-500" />

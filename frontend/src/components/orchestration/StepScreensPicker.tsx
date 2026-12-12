@@ -9,15 +9,32 @@
 
 import { useEffect, useState } from 'react';
 import { Loader2 } from 'lucide-react';
-import { toolsApi, normToolName, type ToolScreen, type ToolDetail } from '@/lib/toolsApi';
+import { toolsApi, normToolName, splitToolNames, type ToolScreen, type ToolDetail } from '@/lib/toolsApi';
 
 // Plusieurs étapes partagent souvent le même outil : une seule requête par outil,
 // gardée peu de temps pour voir les écrans ajoutés entre-temps dans la fiche outil.
 const CACHE_TTL_MS = 15_000;
 const cache = new Map<string, { at: number; promise: Promise<ToolDetail | null> }>();
 
-/** Fiche d'un applicatif par son nom (charte + écrans), null s'il n'est pas au référentiel. */
+/** Fiche d'un applicatif par son nom (charte + écrans), null s'il n'est pas au référentiel. Pour une étape à
+ *  plusieurs applicatifs (« DOCKFLOW, E-trade »), leurs fiches réunies : la charte du premier, les écrans de tous. */
 export function loadToolDetail(toolName: string): Promise<ToolDetail | null> {
+    const names = splitToolNames(toolName);
+    if (names.length < 2) return loadOne(names[0] ?? toolName);
+    return Promise.all(names.map(n => loadOne(n).catch(() => null))).then(details => {
+        const found = details.filter((d): d is ToolDetail => !!d);
+        if (!found.length) return null;
+        return {
+            tool: found[0].tool,
+            screens: found.flatMap(d => d.screens.map(s => ({ ...s, tool_name: d.tool.name }))),
+            codes: found.flatMap(d => d.codes),
+            business_rules: found.flatMap(d => d.business_rules),
+            data_entities: found.flatMap(d => d.data_entities),
+        };
+    });
+}
+
+function loadOne(toolName: string): Promise<ToolDetail | null> {
     const key = normToolName(toolName);
     const hit = cache.get(key);
     if (hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.promise;
@@ -78,10 +95,11 @@ export default function StepScreensPicker({ toolName, value, onChange, readOnly 
         );
     }
 
+    const several = splitToolNames(toolName).length > 1;
     if (screens.length === 0) {
         return (
             <p className="text-xs text-gray-500 italic">
-                Aucun écran déclaré pour cet applicatif. Ajoutez-en depuis la fiche applicatif.
+                {several ? 'Aucun écran déclaré pour ces applicatifs.' : 'Aucun écran déclaré pour cet applicatif.'} Ajoutez-en depuis la fiche applicatif.
             </p>
         );
     }
@@ -91,7 +109,10 @@ export default function StepScreensPicker({ toolName, value, onChange, readOnly 
 
     return (
         <div className="space-y-1">
-            {screens.map(screen => (
+            {screens.map((screen, i) => (<div key={screen.id}>
+                {several && screen.tool_name !== screens[i - 1]?.tool_name && (
+                    <p className="text-[11px] font-semibold text-gray-500 pt-1">{screen.tool_name}</p>
+                )}
                 <label key={screen.id}
                     className="flex items-start gap-2 px-2.5 py-1.5 border border-gray-200 rounded-lg hover:bg-gray-50 cursor-pointer">
                     <input type="checkbox" checked={value.includes(screen.id)} onChange={() => toggle(screen.id)} className="mt-0.5" />
@@ -103,7 +124,7 @@ export default function StepScreensPicker({ toolName, value, onChange, readOnly 
                         </div>
                     </div>
                 </label>
-            ))}
+            </div>))}
         </div>
     );
 }

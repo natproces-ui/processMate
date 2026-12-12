@@ -17,7 +17,7 @@ import {
     toolsApi, type ToolDetail, type ToolScreen, type ToolCode,
     type ToolFieldType, type ToolCodeType, type ExtractedField,
     type ToolRuleType, type ToolDataNature,
-    type ToolBusinessRule, type ToolDataEntity, type ScreenUsage, type Tool, type ToolUsage,
+    type ToolBusinessRule, type ToolDataEntity, type ScreenUsage, type Tool, type ToolUsage, splitToolNames,
 } from '@/lib/toolsApi';
 import ReportToolIssueButton from '@/components/shared/ReportToolIssueButton';
 import { useAuth } from '@/context/AuthContext';
@@ -47,7 +47,25 @@ const DATA_NATURES: { value: ToolDataNature; label: string }[] = [
     { value: 'reference', label: 'Référence' },
 ];
 
+/** Une étape peut citer plusieurs applicatifs (« DOCKFLOW, E-trade ») : un onglet par applicatif. */
 export default function ToolDetailPanel({ toolName, onClose }: ToolDetailPanelProps) {
+    const names = splitToolNames(toolName);
+    const [current, setCurrent] = useState(names[0] ?? toolName);
+    useEffect(() => { setCurrent(splitToolNames(toolName)[0] ?? toolName); }, [toolName]);
+    const switcher = names.length > 1 ? (
+        <div className="flex flex-wrap gap-1 mt-2" role="tablist" aria-label="Applicatifs de l'étape">
+            {names.map(n => (
+                <button key={n} type="button" role="tab" aria-selected={n === current} onClick={() => setCurrent(n)}
+                    className={`px-2 py-0.5 rounded-md text-xs font-medium ${n === current ? 'bg-[#0B6E80] text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'}`}>
+                    {n}
+                </button>
+            ))}
+        </div>
+    ) : null;
+    return <OneToolPanel key={current} toolName={current} onClose={onClose} switcher={switcher} />;
+}
+
+function OneToolPanel({ toolName, onClose, switcher }: ToolDetailPanelProps & { switcher: React.ReactNode }) {
     const { access } = useAuth();
     const editable = !access?.read_only;
     /** renommer, fusionner, supprimer : touche toutes les procédures, réservé au pilotage (admin, pilote) */
@@ -112,6 +130,7 @@ export default function ToolDetailPanel({ toolName, onClose }: ToolDetailPanelPr
                     <div className="min-w-0">
                         <p className="text-[11px] font-bold uppercase tracking-wider text-gray-400">Fiche applicatif</p>
                         <h3 className="font-bold text-gray-900 text-lg truncate">{name}</h3>
+                        {switcher}
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
                         <ReportToolIssueButton toolName={name} />
