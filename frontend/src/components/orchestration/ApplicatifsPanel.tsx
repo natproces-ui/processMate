@@ -8,7 +8,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { AlertCircle, ChevronDown, Download, ExternalLink, Loader2, RefreshCw, Search, Server, Settings2 } from 'lucide-react';
+import { AlertCircle, ChevronDown, ChevronsDownUp, ChevronsUpDown, Download, ExternalLink, Loader2, Maximize2, PanelLeftClose, PanelLeftOpen, RefreshCw, RotateCcw, Search, Server, Settings2, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { useProceduresStore } from '@/store/proceduresStore';
 import { orchestrationApi, type Procedure } from '@/lib/orchestrationApi';
 import { toolsApi, normToolName, splitToolNames, type Tool } from '@/lib/toolsApi';
@@ -18,7 +18,7 @@ import { generateBPMNSimple } from '@/logic/bpmnGeneratorSimple';
 import { rulesCiting, toolSteps, toolSubWorkflow, SUB_START, SUB_END } from '@/logic/toolSubWorkflow';
 import type { Table1Row } from '@/logic/types';
 import type { TaskEnrichment } from '@/logic/bpmnTypes';
-import StepLinkedDiagram from '@/components/shared/StepLinkedDiagram';
+import StepLinkedDiagram, { type StepLinkedDiagramHandle } from '@/components/shared/StepLinkedDiagram';
 import ToolChips from '@/components/orchestration/ToolChips';
 import StepScreensPicker from '@/components/orchestration/StepScreensPicker';
 import ToolDetailPanel from '@/components/orchestration/ToolDetailPanel';
@@ -55,6 +55,7 @@ export default function ApplicatifsPanel() {
     const [tobeLoading, setTobeLoading] = useState(false);
     const [search, setSearch] = useState('');
     const [view, setView] = useState<'bout' | 'matrice'>('bout');
+    const [listOpen, setListOpen] = useState(true);
     const [selected, setSelected] = useState<string | null>(() =>
         typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('applicatif') : null);
 
@@ -124,74 +125,82 @@ export default function ApplicatifsPanel() {
     );
 
     return (
-        <div className="h-full flex min-h-0 bg-gray-50">
-            {/* Applicatifs */}
-            <aside className="w-72 shrink-0 border-r border-gray-200 bg-white flex flex-col min-h-0">
-                <div className="p-3 border-b border-gray-100 space-y-2">
-                    <div className="flex items-center justify-between">
-                        <h2 className="text-sm font-bold text-gray-900">Applicatifs <span className="text-gray-400 font-normal">({usages.length})</span></h2>
-                        <VersionSwitch value={version} onChange={setVersion} />
-                    </div>
-                    <div className="relative">
-                        <Search className="w-3.5 h-3.5 text-gray-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
-                        <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Rechercher un applicatif"
-                            className="w-full pl-8 pr-2 py-1.5 text-sm border border-gray-200 rounded-lg" />
-                    </div>
+        <div className="h-full flex flex-col min-h-0 bg-gray-50">
+            {/* Barre commune : vue, version, recherche */}
+            <div className="shrink-0 px-4 py-2 border-b border-gray-200 bg-white flex items-center gap-3">
+                {view === 'bout' && (
+                    <button type="button" onClick={() => setListOpen(o => !o)} title={listOpen ? 'Masquer la liste des applicatifs' : 'Afficher la liste des applicatifs'}
+                        className="p-1.5 rounded-md text-gray-500 hover:text-gray-900 hover:bg-gray-100">
+                        {listOpen ? <PanelLeftClose className="w-4 h-4" /> : <PanelLeftOpen className="w-4 h-4" />}
+                    </button>
+                )}
+                <div className="inline-flex rounded-lg border border-gray-200 p-0.5 text-xs font-medium" role="tablist" aria-label="Vue">
+                    {([['bout', 'Par applicatif'], ['matrice', 'Matrice']] as const).map(([v, l]) => (
+                        <button key={v} type="button" role="tab" aria-selected={view === v} onClick={() => setView(v)}
+                            className={`px-3 py-1 rounded-md ${view === v ? 'bg-[#0B6E80] text-white' : 'text-gray-600 hover:text-gray-900'}`}>{l}</button>
+                    ))}
                 </div>
-                <ul className="flex-1 overflow-y-auto" aria-label="Applicatifs">
-                    {tobeLoading && <li className="px-4 py-3 text-xs text-gray-400 flex items-center gap-2"><Loader2 className="w-3.5 h-3.5 animate-spin" />Chargement des TO BE…</li>}
-                    {shown.map(u => {
-                        const on = current?.key === u.key;
-                        return (
-                            <li key={u.key}>
-                                <button type="button" onClick={() => { setSelected(u.name); setView('bout'); }} aria-current={on || undefined}
-                                    className={`w-full text-left px-4 py-2.5 border-l-[3px] flex items-center gap-2.5 ${on ? 'border-[#0B6E80] bg-[#0B6E80]/[0.06]' : 'border-transparent hover:bg-gray-50'}`}>
-                                    <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: colorOf(u) }} />
-                                    <span className="flex-1 min-w-0">
-                                        <span className={`block text-sm truncate ${on ? 'font-semibold text-gray-900' : 'text-gray-800'}`}>{u.name}</span>
-                                        <span className="block text-[11px] text-gray-400">{plural(u.procs, 'procédure')}, {plural(u.steps, 'étape')}</span>
-                                    </span>
-                                </button>
-                            </li>
-                        );
-                    })}
-                    {!shown.length && !tobeLoading && <li className="px-4 py-8 text-center text-xs text-gray-400">{q ? 'Aucun applicatif ne correspond.' : 'Aucune étape n’a d’applicatif.'}</li>}
-                </ul>
-            </aside>
+                <VersionSwitch value={version} onChange={setVersion} />
+                {tobeLoading && <span className="text-xs text-gray-400 flex items-center gap-1.5"><Loader2 className="w-3.5 h-3.5 animate-spin" />Chargement des TO BE…</span>}
+                <div className="relative ml-auto w-64">
+                    <Search className="w-3.5 h-3.5 text-gray-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                    <input value={search} onChange={e => setSearch(e.target.value)} placeholder={`Rechercher parmi ${plural(usages.length, 'applicatif')}`}
+                        className="w-full pl-8 pr-2 py-1.5 text-sm border border-gray-200 rounded-lg" />
+                </div>
+            </div>
 
-            {/* Bout en bout de l'applicatif choisi */}
-            <main className="flex-1 min-w-0 overflow-y-auto">
-                <div className="px-6 pt-4 flex">
-                    <div className="inline-flex rounded-lg border border-gray-200 bg-white p-0.5 text-xs font-medium" role="tablist" aria-label="Vue">
-                        {([['bout', 'Par applicatif'], ['matrice', 'Matrice']] as const).map(([v, l]) => (
-                            <button key={v} type="button" role="tab" aria-selected={view === v} onClick={() => setView(v)}
-                                className={`px-3 py-1 rounded-md ${view === v ? 'bg-[#0B6E80] text-white' : 'text-gray-600 hover:text-gray-900'}`}>{l}</button>
-                        ))}
-                    </div>
+            {view === 'matrice' ? (
+                <div className="flex-1 min-h-0 p-4">
+                    <ApplicatifsMatrice sources={sources} tools={shown.map(u => ({ ...u, color: colorOf(u) }))} selected={current?.key}
+                        onSelect={n => { setSelected(n); setView('bout'); }} />
                 </div>
-                {view === 'matrice'
-                    ? <div className="px-6 pb-6 pt-4"><ApplicatifsMatrice sources={sources} tools={shown.map(u => ({ ...u, color: colorOf(u) }))}
-                        onSelect={n => { setSelected(n); setView('bout'); }} /></div>
-                    : current
-                    ? <ToolEndToEnd key={current.key + version} usage={current} version={version} sources={sources} />
-                    : <div className="h-64 flex flex-col items-center justify-center text-gray-400 text-sm"><Server className="w-8 h-8 mb-2 opacity-30" />Choisissez un applicatif.</div>}
-            </main>
+            ) : (
+                <div className="flex-1 flex min-h-0">
+                    {listOpen && (
+                        <ul className="w-64 shrink-0 border-r border-gray-200 bg-white overflow-y-auto" aria-label="Applicatifs">
+                            {shown.map(u => {
+                                const on = current?.key === u.key;
+                                return (
+                                    <li key={u.key}>
+                                        <button type="button" onClick={() => setSelected(u.name)} aria-current={on || undefined}
+                                            className={`w-full text-left px-4 py-2 border-l-[3px] flex items-center gap-2.5 ${on ? 'border-[#0B6E80] bg-[#0B6E80]/[0.06]' : 'border-transparent hover:bg-gray-50'}`}>
+                                            <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: colorOf(u) }} />
+                                            <span className="flex-1 min-w-0">
+                                                <span className={`block text-sm truncate ${on ? 'font-semibold text-gray-900' : 'text-gray-800'}`}>{u.name}</span>
+                                                <span className="block text-[11px] text-gray-400">{plural(u.procs, 'procédure')}, {plural(u.steps, 'étape')}</span>
+                                            </span>
+                                        </button>
+                                    </li>
+                                );
+                            })}
+                            {!shown.length && !tobeLoading && <li className="px-4 py-8 text-center text-xs text-gray-400">{q ? 'Aucun applicatif ne correspond.' : 'Aucune étape n’a d’applicatif.'}</li>}
+                        </ul>
+                    )}
+                    <main className="flex-1 min-w-0 overflow-y-auto">
+                        {current
+                            ? <ToolEndToEnd key={current.key + version} usage={current} version={version} sources={sources} />
+                            : <div className="h-64 flex flex-col items-center justify-center text-gray-400 text-sm"><Server className="w-8 h-8 mb-2 opacity-30" />Choisissez un applicatif.</div>}
+                    </main>
+                </div>
+            )}
         </div>
     );
 }
 
 function VersionSwitch({ value, onChange }: { value: Version; onChange: (v: Version) => void }) {
     return (
-        <div className="inline-flex rounded-lg border border-gray-200 p-0.5 text-[11px] font-semibold" role="group" aria-label="Version">
+        <div className="inline-flex rounded-lg border border-gray-200 p-0.5 text-xs font-semibold" role="group" aria-label="Version">
             {(['asis', 'tobe'] as const).map(v => (
                 <button key={v} type="button" onClick={() => onChange(v)} aria-pressed={value === v}
-                    className={`px-2 py-0.5 rounded-md ${value === v ? 'bg-[#0B6E80] text-white' : 'text-gray-500 hover:text-gray-800'}`}>
+                    className={`px-2.5 py-1 rounded-md ${value === v ? 'bg-gray-900 text-white' : 'text-gray-500 hover:text-gray-800'}`}>
                     {v === 'asis' ? 'AS IS' : 'TO BE'}
                 </button>
             ))}
         </div>
     );
 }
+
+const iconBtn = 'p-1.5 rounded-md text-gray-500 hover:text-gray-900 hover:bg-gray-100 disabled:opacity-40';
 
 function ToolEndToEnd({ usage, version, sources }: { usage: Usage; version: Version; sources: Source[] }) {
     const [mode, setMode] = useState<Mode>('sous');
@@ -200,6 +209,8 @@ function ToolEndToEnd({ usage, version, sources }: { usage: Usage; version: Vers
     const [menu, setMenu] = useState(false);
     const [exporting, setExporting] = useState<string | null>(null);
     const [exportError, setExportError] = useState<string | null>(null);
+    // tout replier / tout déplier : un signal que chaque carte suit, puis chacune reste libre
+    const [fold, setFold] = useState({ open: true, n: 0 });
 
     const concerned = useMemo(() => sources.filter(s => toolSteps(s.rows, usage.name).length), [sources, usage.name]);
     const fq = filter.trim().toLocaleLowerCase('fr');
@@ -219,56 +230,58 @@ function ToolEndToEnd({ usage, version, sources }: { usage: Usage; version: Vers
     };
 
     return (
-        <div className="px-6 pb-6 pt-4 space-y-4">
-            <header className="flex items-start gap-4 flex-wrap">
-                <div className="flex-1 min-w-0">
-                    <h2 className="text-lg font-bold text-gray-900 flex items-center gap-2">
-                        <span className="w-3 h-3 rounded-full" style={{ backgroundColor: colorOf(usage) }} />{usage.name}
-                    </h2>
-                    <p className="text-xs text-gray-500">{label}, {plural(concerned.length, 'procédure')}, {plural(usage.steps, 'étape')}. Les autres applicatifs d&apos;une étape sont indiqués sous elle.</p>
+        <div>
+            <header className="sticky top-0 z-10 bg-gray-50/95 backdrop-blur border-b border-gray-200 px-5 py-2.5 flex items-center gap-x-3 gap-y-2 flex-wrap">
+                <div className="flex items-baseline gap-2.5 min-w-0 mr-auto">
+                    <span className="w-3 h-3 rounded-full shrink-0 self-center" style={{ backgroundColor: colorOf(usage) }} />
+                    <h2 className="text-lg font-bold text-gray-900 whitespace-nowrap">{usage.name}</h2>
+                    <span className="text-xs text-gray-500 whitespace-nowrap">{plural(concerned.length, 'procédure')}, {plural(usage.steps, 'étape')}</span>
                 </div>
                 <div className="inline-flex rounded-lg border border-gray-200 bg-white p-0.5 text-xs font-medium" role="group" aria-label="Affichage">
                     {([['sous', 'Ses étapes'], ['complet', 'Procédures complètes']] as const).map(([m, l]) => (
                         <button key={m} type="button" onClick={() => setMode(m)} aria-pressed={mode === m}
-                            className={`px-2.5 py-1 rounded-md ${mode === m ? 'bg-gray-900 text-white' : 'text-gray-600 hover:text-gray-900'}`}>{l}</button>
+                            className={`px-2.5 py-1 rounded-md whitespace-nowrap ${mode === m ? 'bg-gray-900 text-white' : 'text-gray-600 hover:text-gray-900'}`}>{l}</button>
                     ))}
                 </div>
+                {concerned.length > 3 && (
+                    <div className="relative w-48">
+                        <Search className="w-3.5 h-3.5 text-gray-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                        <input value={filter} onChange={e => setFilter(e.target.value)} placeholder="Filtrer les procédures"
+                            className="w-full pl-8 pr-2 py-1.5 text-xs border border-gray-200 rounded-lg bg-white" />
+                    </div>
+                )}
+                <button type="button" className={iconBtn} onClick={() => setFold(f => ({ open: !f.open, n: f.n + 1 }))}
+                    title={fold.open ? 'Tout replier' : 'Tout déplier'} aria-label={fold.open ? 'Tout replier' : 'Tout déplier'}>
+                    {fold.open ? <ChevronsDownUp className="w-4 h-4" /> : <ChevronsUpDown className="w-4 h-4" />}
+                </button>
                 <button type="button" onClick={() => setFiche(true)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-gray-700 bg-white border border-gray-200 rounded-lg hover:bg-gray-50">
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-gray-700 bg-white border border-gray-200 rounded-lg hover:bg-gray-50 whitespace-nowrap">
                     <Settings2 className="w-3.5 h-3.5" />Fiche applicatif
                 </button>
                 <div className="relative">
                     <button type="button" onClick={() => setMenu(m => !m)} disabled={!!exporting || !concerned.length}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#0B6E80] hover:bg-[#095a69] rounded-lg disabled:opacity-60">
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#0B6E80] hover:bg-[#095a69] rounded-lg disabled:opacity-60 whitespace-nowrap">
                         {exporting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
                         {exporting ?? 'Télécharger le dossier'}<ChevronDown className="w-3 h-3" />
                     </button>
                     {menu && (
                         <div className="absolute right-0 mt-1 w-72 bg-white border border-gray-200 rounded-lg shadow-lg z-20 py-1">
                             <button type="button" onClick={() => exportAs('word')} className="w-full text-left px-3 py-2 hover:bg-gray-50">
-                                <span className="block text-sm text-gray-800">Dossier Word</span>
+                                <span className="block text-sm text-gray-800">Dossier Word {label}</span>
                                 <span className="block text-[11px] text-gray-500">Sous-logigrammes, étapes détaillées, règles de gestion</span>
                             </button>
                             <button type="button" onClick={() => exportAs('xlsx')} className="w-full text-left px-3 py-2 hover:bg-gray-50">
-                                <span className="block text-sm text-gray-800">Dossier Excel</span>
+                                <span className="block text-sm text-gray-800">Dossier Excel {label}</span>
                                 <span className="block text-[11px] text-gray-500">Synthèse, étapes, règles de gestion, une feuille chacune</span>
                             </button>
                         </div>
                     )}
                 </div>
             </header>
-            {exportError && <p className="text-sm text-red-700 flex items-center gap-1.5"><AlertCircle className="w-4 h-4" />{exportError}</p>}
 
-            {concerned.length > 4 && (
-                <div className="relative max-w-sm">
-                    <Search className="w-3.5 h-3.5 text-gray-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
-                    <input value={filter} onChange={e => setFilter(e.target.value)} placeholder="Filtrer les procédures"
-                        className="w-full pl-8 pr-2 py-1.5 text-sm border border-gray-200 rounded-lg bg-white" />
-                </div>
-            )}
-
-            <div className="space-y-4">
-                {listed.map(s => <ProcedureCard key={s.id} source={s} tool={usage.name} mode={mode} />)}
+            <div className="p-5 space-y-4">
+                {exportError && <p className="text-sm text-red-700 flex items-center gap-1.5"><AlertCircle className="w-4 h-4" />{exportError}</p>}
+                {listed.map(s => <ProcedureCard key={s.id} source={s} tool={usage.name} mode={mode} fold={fold} />)}
                 {!listed.length && <p className="text-sm text-gray-400 py-8 text-center">{fq ? 'Aucune procédure ne correspond.' : `Aucune procédure ${label} n’utilise cet applicatif.`}</p>}
             </div>
 
@@ -289,7 +302,7 @@ function diagramHeight(xml: string, max: number): number {
 }
 
 /** Monte son contenu quand il approche de l'écran : des dizaines de logigrammes ne se dessinent pas d'un coup. */
-function WhenVisible({ height, children }: { height: number; children: React.ReactNode }) {
+function WhenVisible({ className, style, children }: { className?: string; style?: React.CSSProperties; children: React.ReactNode }) {
     const ref = useRef<HTMLDivElement>(null);
     const [seen, setSeen] = useState(false);
     useEffect(() => {
@@ -299,13 +312,29 @@ function WhenVisible({ height, children }: { height: number; children: React.Rea
         io.observe(el);
         return () => io.disconnect();
     }, [seen]);
-    return <div ref={ref} style={{ height }}>{seen ? children : null}</div>;
+    return <div ref={ref} className={className} style={style}>{seen ? children : null}</div>;
 }
 
-function ProcedureCard({ source, tool, mode }: { source: Source; tool: string; mode: Mode }) {
+function ZoomButtons({ diagram }: { diagram: React.RefObject<StepLinkedDiagramHandle | null> }) {
+    return (
+        <>
+            <button type="button" className={iconBtn} onClick={() => diagram.current?.zoomOut()} title="Réduire" aria-label="Réduire"><ZoomOut className="w-4 h-4" /></button>
+            <button type="button" className={iconBtn} onClick={() => diagram.current?.zoomIn()} title="Agrandir le dessin" aria-label="Agrandir le dessin"><ZoomIn className="w-4 h-4" /></button>
+            <button type="button" className={iconBtn} onClick={() => diagram.current?.fit()} title="Ajuster à la largeur" aria-label="Ajuster à la largeur"><RotateCcw className="w-4 h-4" /></button>
+        </>
+    );
+}
+
+function ProcedureCard({ source, tool, mode, fold }: { source: Source; tool: string; mode: Mode; fold: { open: boolean; n: number } }) {
     const router = useRouter();
+    const [open, setOpen] = useState(true);
     const [step, setStep] = useState<string | null>(null);
     const [rulesOpen, setRulesOpen] = useState(false);
+    const [full, setFull] = useState(false);
+    const diagram = useRef<StepLinkedDiagramHandle>(null);
+    const fullDiagram = useRef<StepLinkedDiagramHandle>(null);
+    useEffect(() => { if (fold.n) setOpen(fold.open); }, [fold]);
+
     const steps = useMemo(() => toolSteps(source.rows, tool), [source.rows, tool]);
     const sub = useMemo(() => toolSubWorkflow(source.rows, tool), [source.rows, tool]);
     const xml = useMemo(() => {
@@ -315,75 +344,147 @@ function ProcedureCard({ source, tool, mode }: { source: Source; tool: string; m
     const rules = useMemo(() => rulesCiting((source.metadata || {}).regles_gestion, tool), [source.metadata, tool]);
     const actors = [...new Set(steps.map(r => r.acteur).filter(Boolean))];
     const row = step ? source.rows.find(r => String(r.id) === step) : null;
-    const height = diagramHeight(xml, mode === 'sous' ? 720 : 560);
+
+    // hauteur du cadre : d'après le dessin, puis à la main (poignée du bas ; double-clic pour revenir)
+    const natural = diagramHeight(xml, mode === 'sous' ? 720 : 560);
+    const [height, setHeight] = useState<number | null>(null);
+    useEffect(() => setHeight(null), [mode]);
+    const h = height ?? natural;
+    const drag = (e: React.PointerEvent) => {
+        e.preventDefault();
+        const y0 = e.clientY, h0 = h;
+        const move = (ev: PointerEvent) => setHeight(Math.max(200, Math.min(1600, h0 + ev.clientY - y0)));
+        const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
+        window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
+    };
+
+    const select = (id: string | null) => setStep(id && id !== SUB_START && id !== SUB_END && source.rows.some(r => String(r.id) === id) ? id : null);
+    const diagramProps = { xml, selectedIds: step ? [step] : [], emphasisIds: mode === 'complet' ? steps.map(r => String(r.id)) : [], onSelect: select };
+    const detail = row && (
+        <aside className="w-80 shrink-0 border-l border-gray-100 bg-white flex flex-col min-h-0" aria-label="Détail de l'étape">
+            <div className="flex items-center justify-between px-4 pt-3">
+                <p className="text-[11px] text-gray-400">Étape {row.id}</p>
+                <button type="button" className={iconBtn} onClick={() => setStep(null)} title="Fermer le détail" aria-label="Fermer le détail"><X className="w-3.5 h-3.5" /></button>
+            </div>
+            <div className="px-4 pb-4 overflow-y-auto"><StepDetail row={row} enrichment={source.enrichments[String(row.id)]} /></div>
+        </aside>
+    );
 
     return (
         <section className="bg-white border border-gray-200 rounded-xl overflow-hidden" aria-label={source.title}>
-            <header className="px-4 py-2.5 border-b border-gray-100 flex items-center gap-3">
-                <div className="flex-1 min-w-0">
-                    <h3 className="text-sm font-semibold text-gray-900 truncate">{source.ref && <span className="text-gray-400 font-medium mr-1.5">{source.ref}</span>}{source.title}</h3>
-                    <p className="text-[11px] text-gray-500 truncate">{plural(steps.length, 'étape')}{actors.length ? `, ${actors.join(', ')}` : ''}</p>
-                </div>
+            <header className={`pl-2 pr-3 py-2 flex items-center gap-2 ${open ? 'border-b border-gray-100' : ''}`}>
+                <button type="button" onClick={() => setOpen(o => !o)} aria-expanded={open} title={open ? 'Replier' : 'Déplier'}
+                    className="flex-1 min-w-0 flex items-center gap-2 text-left rounded-md px-1.5 py-0.5 hover:bg-gray-50">
+                    <ChevronDown className={`w-4 h-4 text-gray-400 shrink-0 transition-transform ${open ? '' : '-rotate-90'}`} />
+                    <span className="min-w-0">
+                        <span className="block text-sm font-semibold text-gray-900 truncate">{source.ref && <span className="text-gray-400 font-medium mr-1.5">{source.ref}</span>}{source.title}</span>
+                        <span className="block text-[11px] text-gray-500 truncate">{plural(steps.length, 'étape')}{actors.length ? `, ${actors.join(', ')}` : ''}</span>
+                    </span>
+                </button>
+                {open && <ZoomButtons diagram={diagram} />}
+                <button type="button" className={iconBtn} onClick={() => setFull(true)} title="Plein écran" aria-label="Plein écran"><Maximize2 className="w-4 h-4" /></button>
                 <button type="button" onClick={() => router.push(editorHref(source.procId))}
-                    className="inline-flex items-center gap-1 text-xs text-gray-500 hover:text-[#0B6E80]" title="Ouvrir la procédure dans l’éditeur">
+                    className="ml-1 inline-flex items-center gap-1 text-xs text-gray-500 hover:text-[#0B6E80]" title="Ouvrir la procédure dans l’éditeur">
                     <ExternalLink className="w-3.5 h-3.5" />Ouvrir
                 </button>
             </header>
-            <div className="flex min-h-0">
-                <div className="flex-1 min-w-0 bg-gray-50/40">
-                    <WhenVisible height={height}>
-                        {xml ? <StepLinkedDiagram xml={xml} selectedIds={step ? [step] : []} emphasisIds={mode === 'complet' ? steps.map(r => String(r.id)) : []}
-                            onSelect={id => setStep(id && id !== SUB_START && id !== SUB_END && source.rows.some(r => String(r.id) === id) ? id : null)} />
-                            : <p className="p-6 text-sm text-gray-400">Logigramme indisponible.</p>}
-                    </WhenVisible>
-                </div>
-                <aside className="w-80 shrink-0 border-l border-gray-100 p-4 overflow-y-auto" style={{ maxHeight: height }}>
-                    {row ? <StepDetail row={row} enrichment={source.enrichments[String(row.id)]} tool={tool} />
-                        : <p className="text-xs text-gray-400">Cliquez une étape du logigramme pour voir sa description, son déclencheur et ses écrans.</p>}
-                </aside>
-            </div>
-            {rules.length > 0 && (
-                <div className="border-t border-gray-100">
-                    <button type="button" onClick={() => setRulesOpen(o => !o)} aria-expanded={rulesOpen}
-                        className="w-full px-4 py-2 text-left text-xs font-semibold text-gray-600 hover:bg-gray-50 flex items-center gap-1.5">
-                        <ChevronDown className={`w-3.5 h-3.5 transition-transform ${rulesOpen ? '' : '-rotate-90'}`} />
-                        {plural(rules.length, 'règle')} de gestion cite{rules.length > 1 ? 'nt' : ''} {tool}
-                    </button>
-                    {rulesOpen && (
-                        <ul className="px-9 pb-3 space-y-1 list-disc text-xs text-gray-700">
-                            {rules.map((r, i) => <li key={i}>{r}</li>)}
-                        </ul>
+            {open && (
+                <>
+                    <div className="flex min-h-0" style={{ height: h }}>
+                        <WhenVisible className="flex-1 min-w-0 bg-gray-50/40">
+                            {xml ? <StepLinkedDiagram ref={diagram} {...diagramProps} /> : <p className="p-6 text-sm text-gray-400">Logigramme indisponible.</p>}
+                        </WhenVisible>
+                        {!full && detail}
+                    </div>
+                    <div onPointerDown={drag} onDoubleClick={() => setHeight(null)} role="separator" aria-orientation="horizontal"
+                        title="Glisser pour agrandir ou réduire, double-clic pour revenir"
+                        className="h-2.5 cursor-row-resize border-t border-gray-100 bg-gray-50 hover:bg-[#0B6E80]/10 flex items-center justify-center">
+                        <span className="w-10 h-0.5 rounded bg-gray-300" />
+                    </div>
+                    {rules.length > 0 && (
+                        <div className="border-t border-gray-100">
+                            <button type="button" onClick={() => setRulesOpen(o => !o)} aria-expanded={rulesOpen}
+                                className="w-full px-4 py-2 text-left text-xs font-semibold text-gray-600 hover:bg-gray-50 flex items-center gap-1.5">
+                                <ChevronDown className={`w-3.5 h-3.5 transition-transform ${rulesOpen ? '' : '-rotate-90'}`} />
+                                {plural(rules.length, 'règle')} de gestion cite{rules.length > 1 ? 'nt' : ''} {tool}
+                            </button>
+                            {rulesOpen && (
+                                <ul className="px-9 pb-3 space-y-1 list-disc text-xs text-gray-700">
+                                    {rules.map((r, i) => <li key={i}>{r}</li>)}
+                                </ul>
+                            )}
+                        </div>
                     )}
-                </div>
+                </>
+            )}
+            {full && (
+                <FullScreen title={`${source.ref ? source.ref + ' ' : ''}${source.title}`} subtitle={`${tool}, ${plural(steps.length, 'étape')}`}
+                    tools={<ZoomButtons diagram={fullDiagram} />} onClose={() => setFull(false)}>
+                    <div className="flex-1 min-w-0 bg-gray-50/40">{xml && <StepLinkedDiagram ref={fullDiagram} {...diagramProps} />}</div>
+                    {detail}
+                </FullScreen>
             )}
         </section>
     );
 }
 
-function StepDetail({ row, enrichment, tool }: { row: Table1Row; enrichment?: TaskEnrichment; tool: string }) {
-    const e = enrichment || ({} as TaskEnrichment);
+function FullScreen({ title, subtitle, tools, onClose, children }: { title: string; subtitle: string; tools: React.ReactNode; onClose: () => void; children: React.ReactNode }) {
+    useEffect(() => {
+        const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+        window.addEventListener('keydown', onKey);
+        return () => window.removeEventListener('keydown', onKey);
+    }, [onClose]);
     return (
-        <div className="space-y-3 text-sm">
-            <div>
-                <p className="text-[11px] text-gray-400">Étape {row.id}</p>
-                <p className="font-semibold text-gray-900">{row.étape}</p>
-                <p className="text-xs text-gray-500">{row.acteur}{row.département && row.département !== row.acteur ? ` (${row.département})` : ''}</p>
-            </div>
-            <ToolChips names={splitToolNames(row.outil)} max={4} />
-            <Field label="Description">{e.descriptif ? <p className="whitespace-pre-line text-gray-700 text-xs leading-relaxed">{e.descriptif}</p> : null}</Field>
-            <Field label="Déclencheur">{e.declencheur ? <p className="text-xs text-gray-700">{e.declencheur}</p> : null}</Field>
-            {row.condition && <Field label="Condition"><p className="text-xs text-gray-700">{row.condition}</p></Field>}
-            <Field label="Écrans">{e.ecrans?.length ? <StepScreensPicker toolName={row.outil} value={e.ecrans} readOnly /> : null}</Field>
-            <p className="text-[11px] text-gray-400">Les autres étapes de {tool} sont dans le même logigramme.</p>
+        <div className="fixed inset-0 z-50 bg-white flex flex-col" role="dialog" aria-modal="true" aria-label={title}>
+            <header className="shrink-0 px-4 py-2.5 border-b border-gray-200 flex items-center gap-2">
+                <div className="flex-1 min-w-0">
+                    <p className="text-sm font-semibold text-gray-900 truncate">{title}</p>
+                    <p className="text-[11px] text-gray-500">{subtitle}</p>
+                </div>
+                {tools}
+                <button type="button" className={iconBtn} onClick={onClose} title="Fermer (Échap)" aria-label="Fermer le plein écran"><X className="w-4 h-4" /></button>
+            </header>
+            <div className="flex-1 flex min-h-0">{children}</div>
         </div>
     );
 }
 
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
+function StepDetail({ row, enrichment }: { row: Table1Row; enrichment?: TaskEnrichment }) {
+    const e = enrichment || ({} as TaskEnrichment);
+    return (
+        <div className="space-y-3 text-sm">
+            <div>
+                <p className="font-semibold text-gray-900">{row.étape}</p>
+                <p className="text-xs text-gray-500">{row.acteur}{row.département && row.département !== row.acteur ? ` (${row.département})` : ''}</p>
+            </div>
+            <ToolChips names={splitToolNames(row.outil)} max={4} />
+            <Fold label="Description" text={e.descriptif} open />
+            <Fold label="Déclencheur" text={e.declencheur} />
+            {row.condition && <Fold label="Condition" text={row.condition} />}
+            <Fold label="Écrans" count={e.ecrans?.length}>
+                {e.ecrans?.length ? <StepScreensPicker toolName={row.outil} value={e.ecrans} readOnly /> : null}
+            </Fold>
+        </div>
+    );
+}
+
+/** Rubrique du détail, pliable ; vide = « Non renseigné », sans pli. */
+function Fold({ label, text, count, open: initial = false, children }: { label: string; text?: string; count?: number; open?: boolean; children?: React.ReactNode }) {
+    const [open, setOpen] = useState(initial);
+    const body = children ?? (text ? <p className="whitespace-pre-line text-gray-700 text-xs leading-relaxed">{text}</p> : null);
+    if (!body) return (
+        <div>
+            <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-400">{label}</p>
+            <p className="text-xs text-gray-400 italic">Non renseigné</p>
+        </div>
+    );
     return (
         <div>
-            <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-400 mb-0.5">{label}</p>
-            {children ?? <p className="text-xs text-gray-400 italic">Non renseigné</p>}
+            <button type="button" onClick={() => setOpen(o => !o)} aria-expanded={open}
+                className="flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wide text-gray-500 hover:text-gray-900">
+                <ChevronDown className={`w-3 h-3 transition-transform ${open ? '' : '-rotate-90'}`} />{label}{count ? ` (${count})` : ''}
+            </button>
+            {open ? <div className="mt-1">{body}</div> : text ? <p className="mt-0.5 text-xs text-gray-500 truncate">{text}</p> : null}
         </div>
     );
 }

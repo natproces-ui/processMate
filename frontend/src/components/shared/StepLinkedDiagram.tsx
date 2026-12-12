@@ -53,7 +53,10 @@ const StepLinkedDiagram = forwardRef<StepLinkedDiagramHandle, {
             const inner = canvas.viewbox().inner;
             if (!inner?.width) return;
             const zoom = Math.max(0.7, Math.min(1, (box.width - 40) / inner.width));
-            canvas.viewbox({ x: inner.x - 20 / zoom, y: inner.y - 20 / zoom, width: box.width / zoom, height: box.height / zoom });
+            // un dessin plus étroit que le cadre est centré plutôt que collé à gauche
+            const spare = box.width / zoom - inner.width;
+            const x = spare > 40 / zoom ? inner.x - spare / 2 : inner.x - 20 / zoom;
+            canvas.viewbox({ x, y: inner.y - 20 / zoom, width: box.width / zoom, height: box.height / zoom });
         } catch { /* cadre sans taille */ }
     };
 
@@ -101,6 +104,15 @@ const StepLinkedDiagram = forwardRef<StepLinkedDiagramHandle, {
 
     useEffect(() => () => { viewerRef.current?.destroy(); viewerRef.current = null; }, []);
 
+    // cadre agrandi ou réduit (poignée, plein écran) : le dessin garde son zoom et s'étend à la nouvelle taille
+    useEffect(() => {
+        const el = host.current;
+        if (!el || typeof ResizeObserver === 'undefined') return;
+        const ro = new ResizeObserver(() => { try { viewerRef.current?.get('canvas').resized(); } catch { /* pas encore chargé */ } });
+        ro.observe(el);
+        return () => ro.disconnect();
+    }, []);
+
     // sélection et marques : mises en évidence, et l'étape sélectionnée amenée à l'écran.
     // Les dernières valeurs sont lues par référence : les marques sont posées à la fin du chargement
     // (sinon un logigramme qui arrive après ses marques resterait sans couleur jusqu'au prochain clic)
@@ -147,7 +159,7 @@ const StepLinkedDiagram = forwardRef<StepLinkedDiagramHandle, {
 
     return (
         <div className="relative h-full w-full">
-            <div ref={host} className="h-full w-full [&_.djs-element]:cursor-pointer" />
+            <div ref={host} className="h-full w-full [&_.djs-element]:cursor-pointer [&_.djs-container]:outline-none [&_svg]:outline-none" />
             {state === 'loading' && <div className="absolute inset-0 flex items-center justify-center"><Loader2 className="h-5 w-5 animate-spin text-neutral-400" /></div>}
             {state === 'error' && (
                 <div className="absolute inset-0 flex items-center justify-center gap-2 text-sm text-red-600"><AlertCircle className="h-4 w-4" />Logigramme illisible</div>
