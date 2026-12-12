@@ -165,7 +165,15 @@ export default function DocumentExportPanel({
                 workflow: data, enrichments: Object.fromEntries(enrichments), diagram_image: diagramBase64, options,
             };
             const res = await fetch(API_CONFIG.getFullUrl(API_CONFIG.endpoints.docGenerate), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
-            if (!res.ok) { const err = await res.json(); throw new Error(err.detail || 'Erreur génération'); }
+            if (!res.ok) {
+                // une requête refusée renvoie une liste d'erreurs (objets) : on en tire un message lisible
+                const err = await res.json().catch(() => ({}));
+                const detail = typeof err.detail === 'string' ? err.detail
+                    : Array.isArray(err.detail) && err.detail.length
+                        ? `Données de la procédure refusées (${err.detail.length}) : ${err.detail.slice(0, 3).map((x: any) => `${(x.loc || []).slice(1).join(' > ')} ${x.msg || ''}`.trim()).join(' ; ')}`
+                        : 'La fiche Word n’a pas pu être produite.';
+                throw new Error(detail);
+            }
             const result: DocumentResponse = await res.json();
             setDocumentData(result); setShowPreview(true);
             onSuccess('Fiche Word générée.');

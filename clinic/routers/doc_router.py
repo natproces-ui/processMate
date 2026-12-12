@@ -4,7 +4,7 @@ Router pour la génération de documents Word — Format procédure CIH Bank
 
 from fastapi import APIRouter, HTTPException, BackgroundTasks
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, Field, validator
+from pydantic import BaseModel, Field, validator, model_validator
 from typing import List, Dict, Optional, Literal, Union, Tuple
 from urllib.parse import quote
 import logging
@@ -142,6 +142,22 @@ class GenerateDocumentRequest(BaseModel):
     enrichments: Dict[str, EnrichmentModel] = {}
     diagram_image: Optional[str] = None
     options: DocumentOptionsModel = Field(default_factory=DocumentOptionsModel)
+
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_enrichments(cls, data):
+        """Des procédures enregistrées rangent l'identifiant de l'étape sous « id » (ou seulement en clé) au lieu de
+        « id_tache », avec parfois des valeurs nulles : on les accepte telles quelles plutôt que de refuser l'export."""
+        if isinstance(data, dict) and isinstance(data.get("enrichments"), dict):
+            fixed = {}
+            for key, e in data["enrichments"].items():
+                if not isinstance(e, dict):
+                    continue
+                e = {k: ("" if v is None and k != "ecrans" else v) for k, v in e.items()}
+                e["id_tache"] = str(e.get("id_tache") or e.get("id") or key)
+                fixed[str(key)] = e
+            data = {**data, "enrichments": fixed}
+        return data
 
     @validator('workflow')
     def validate_workflow(cls, v):
