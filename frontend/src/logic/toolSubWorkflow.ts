@@ -74,3 +74,70 @@ export function rulesCiting(rules: unknown, toolName: string): string[] {
     const re = new RegExp(`(^|[^\\p{L}\\p{N}@+])${needle}(?![\\p{L}\\p{N}@+])`, 'u');
     return list.map(r => r.trim()).filter(r => r && re.test(r.toLocaleLowerCase('fr').replace(/\s+/g, ' ')));
 }
+
+// ─── Échanges entre applicatifs ───────────────────────────────
+// Déduits des procédures, sans rien stocker : deux applicatifs sur une même étape travaillent ensemble ;
+// une étape de A suivie (directement, ou à travers des branchements sans applicatif) d'une étape de B
+// est un passage de A vers B.
+
+export interface ExchangeStep { procId: string; procTitle: string; from: string; to?: string }
+export interface Exchange {
+    /** l'autre applicatif */
+    name: string;
+    /** étapes qui portent les deux applicatifs */
+    together: ExchangeStep[];
+    /** une étape de l'applicatif, puis une étape de l'autre */
+    outgoing: ExchangeStep[];
+    /** une étape de l'autre, puis une étape de l'applicatif */
+    incoming: ExchangeStep[];
+    procedures: number;
+}
+
+const isGateway = (r: Table1Row) => /Gateway/.test(r.typeBpmn || '');
+
+/** Étapes outillées qui suivent une étape : on traverse les branchements et les événements, pas les tâches sans applicatif. */
+function nextToolSteps(r: Table1Row, byId: Map<string, Table1Row>): Table1Row[] {
+    const found: Table1Row[] = [];
+    const seen = new Set<string>([String(r.id)]);
+    const queue = (r.outputs || []).map(o => o.targetId).filter(Boolean) as string[];
+    while (queue.length) {
+        const id = queue.shift()!;
+        if (seen.has(id)) continue;
+        seen.add(id);
+        const n = byId.get(id);
+        if (!n) continue;
+        if (!isEvent(n) && !isGateway(n)) { if (splitToolNames(n.outil).length) found.push(n); continue; }
+        if (n.typeBpmn === 'EndEvent') continue;
+        for (const o of n.outputs || []) if (o.targetId) queue.push(o.targetId);
+    }
+    return found;
+}
+
+export function toolExchanges(sources: { procId: string; title: string; rows: Table1Row[] }[], toolName: string): Exchange[] {
+    const key = normToolName(toolName);
+    const map = new Map<string, Exchange & { procSet: Set<string> }>();
+    const get = (name: string) => {
+        const k = normToolName(name);
+        if (!map.has(k)) map.set(k, { name, together: [], outgoing: [], incoming: [], procedures: 0, procSet: new Set() });
+        return map.get(k)!;
+    };
+    for (const s of sources) {
+        const byId = new Map((s.rows || []).map(r => [String(r.id), r]));
+        for (const r of s.rows || []) {
+            if (isEvent(r)) continue;
+            const names = splitToolNames(r.outil);
+            const mine = names.some(n => normToolName(n) === key);
+            const label = r.étape || `Étape ${r.id}`;
+            if (mine) for (const n of names) if (normToolName(n) !== key) { const e = get(n); e.together.push({ procId: s.procId, procTitle: s.title, from: label }); e.procSet.add(s.procId); }
+            for (const nx of nextToolSteps(r, byId)) {
+                const nn = splitToolNames(nx.outil);
+                const nextMine = nn.some(n => normToolName(n) === key);
+                const step = { procId: s.procId, procTitle: s.title, from: label, to: nx.étape || `Étape ${nx.id}` };
+                if (mine && !nextMine) for (const n of nn) { const e = get(n); e.outgoing.push(step); e.procSet.add(s.procId); }
+                if (!mine && nextMine) for (const n of names) { const e = get(n); e.incoming.push(step); e.procSet.add(s.procId); }
+            }
+        }
+    }
+    return [...map.values()].map(({ procSet, ...e }) => ({ ...e, procedures: procSet.size }))
+        .sort((a, b) => (b.together.length + b.outgoing.length + b.incoming.length) - (a.together.length + a.outgoing.length + a.incoming.length));
+}

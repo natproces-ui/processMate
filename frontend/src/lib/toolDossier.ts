@@ -8,7 +8,7 @@ import * as XLSX from 'xlsx';
 import { API_CONFIG } from '@/lib/api-config';
 import { generateBPMNSimple } from '@/logic/bpmnGeneratorSimple';
 import { diagramPng, fileName, saveBlob } from '@/lib/procedureExport';
-import { rulesCiting, toolSteps, toolSubWorkflow } from '@/logic/toolSubWorkflow';
+import { rulesCiting, toolExchanges, toolSteps, toolSubWorkflow, type Exchange } from '@/logic/toolSubWorkflow';
 import { loadToolDetail } from '@/components/orchestration/StepScreensPicker';
 import type { Table1Row } from '@/logic/types';
 import type { TaskEnrichment } from '@/logic/bpmnTypes';
@@ -28,7 +28,7 @@ export interface DossierStep {
 }
 
 export interface DossierProcedure { title: string; ref: string; sub: Table1Row[]; steps: DossierStep[]; regles: string[] }
-export interface Dossier { tool: string; version: string; procedures: DossierProcedure[] }
+export interface Dossier { tool: string; version: string; procedures: DossierProcedure[]; exchanges: Exchange[] }
 
 /** Noms des écrans choisis sur les étapes (les étapes ne gardent que leur identifiant). */
 async function screenNames(sources: DossierSource[], tool: string): Promise<Map<string, string>> {
@@ -43,6 +43,7 @@ export async function buildDossier(tool: string, version: string, sources: Dossi
     const screens = await screenNames(sources, tool);
     return {
         tool, version,
+        exchanges: toolExchanges(sources.map(s => ({ procId: s.id, title: s.title, rows: s.rows })), tool),
         procedures: sources.map(s => ({
             title: s.title, ref: s.ref,
             sub: toolSubWorkflow(s.rows, tool),
@@ -78,6 +79,13 @@ export function dossierXlsx(d: Dossier): Blob {
     const rules = XLSX.utils.json_to_sheet(d.procedures.flatMap(p => p.regles.map(r => ({ 'Procédure': p.title, 'Réf.': p.ref, 'Règle de gestion': r }))));
     rules['!cols'] = [40, 12, 100].map(w => ({ wch: w }));
     XLSX.utils.book_append_sheet(wb, rules, 'Règles de gestion');
+    const ex = XLSX.utils.json_to_sheet(d.exchanges.flatMap(e => [
+        ...e.together.map(x => ({ 'Applicatif': e.name, 'Nature': 'Même étape', 'Procédure': x.procTitle, 'Étape': x.from, 'Étape suivante': '' })),
+        ...e.outgoing.map(x => ({ 'Applicatif': e.name, 'Nature': `${d.tool} puis ${e.name}`, 'Procédure': x.procTitle, 'Étape': x.from, 'Étape suivante': x.to || '' })),
+        ...e.incoming.map(x => ({ 'Applicatif': e.name, 'Nature': `${e.name} puis ${d.tool}`, 'Procédure': x.procTitle, 'Étape': x.from, 'Étape suivante': x.to || '' })),
+    ]));
+    ex['!cols'] = [24, 24, 40, 40, 40].map(w => ({ wch: w }));
+    XLSX.utils.book_append_sheet(wb, ex, 'Échanges');
     const out = XLSX.write(wb, { bookType: 'xlsx', type: 'array' }) as ArrayBuffer;
     return new Blob([out], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
 }
@@ -99,7 +107,10 @@ export async function dossierWord(d: Dossier, onProgress?: (done: number, total:
     onProgress?.(d.procedures.length, d.procedures.length);
     const res = await fetch(API_CONFIG.getFullUrl('/api/tools/dossier-word'), {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ tool: d.tool, version: d.version, procedures }),
+        body: JSON.stringify({
+            tool: d.tool, version: d.version, procedures,
+            echanges: d.exchanges.map(e => ({ applicatif: e.name, meme_etape: e.together.length, sortants: e.outgoing.length, entrants: e.incoming.length, procedures: e.procedures })),
+        }),
     });
     if (!res.ok) {
         const err = await res.json().catch(() => ({}));

@@ -6,7 +6,7 @@
 // déclencheur, écrans) ; les règles de gestion qui citent l'applicatif sont sous chaque procédure.
 // Le dossier de l'applicatif se télécharge en Word (avec les sous-logigrammes) ou en Excel.
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { AlertCircle, ChevronDown, ChevronsDownUp, ChevronsUpDown, Download, ExternalLink, Loader2, Maximize2, PanelLeftClose, PanelLeftOpen, RefreshCw, RotateCcw, Search, Server, Settings2, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { useProceduresStore } from '@/store/proceduresStore';
@@ -15,7 +15,7 @@ import { toolsApi, normToolName, splitToolNames, type Tool } from '@/lib/toolsAp
 import { useToolRenamed } from '@/lib/toolRename';
 import { editorHref } from '@/lib/procedureViews';
 import { generateBPMNSimple } from '@/logic/bpmnGeneratorSimple';
-import { rulesCiting, toolSteps, toolSubWorkflow, SUB_START, SUB_END } from '@/logic/toolSubWorkflow';
+import { rulesCiting, toolExchanges, toolSteps, toolSubWorkflow, SUB_START, SUB_END, type ExchangeStep } from '@/logic/toolSubWorkflow';
 import type { Table1Row } from '@/logic/types';
 import type { TaskEnrichment } from '@/logic/bpmnTypes';
 import StepLinkedDiagram, { type StepLinkedDiagramHandle } from '@/components/shared/StepLinkedDiagram';
@@ -114,6 +114,7 @@ export default function ApplicatifsPanel() {
         if (url.searchParams.get('applicatif') !== current.name) { url.searchParams.set('applicatif', current.name); window.history.replaceState(null, '', url.toString()); }
     }, [current?.name]); // eslint-disable-line react-hooks/exhaustive-deps
 
+    const colorFor = (name: string) => { const u = usages.find(x => x.key === normToolName(name)); return colorOf(u ?? { name, color: null }); };
     const q = search.trim().toLocaleLowerCase('fr');
     const shown = usages.filter(u => !q || u.name.toLocaleLowerCase('fr').includes(q));
 
@@ -178,7 +179,7 @@ export default function ApplicatifsPanel() {
                     )}
                     <main className="flex-1 min-w-0 overflow-y-auto">
                         {current
-                            ? <ToolEndToEnd key={current.key + version} usage={current} version={version} sources={sources} />
+                            ? <ToolEndToEnd key={current.key + version} usage={current} version={version} sources={sources} colorFor={colorFor} />
                             : <div className="h-64 flex flex-col items-center justify-center text-gray-400 text-sm"><Server className="w-8 h-8 mb-2 opacity-30" />Choisissez un applicatif.</div>}
                     </main>
                 </div>
@@ -202,7 +203,7 @@ function VersionSwitch({ value, onChange }: { value: Version; onChange: (v: Vers
 
 const iconBtn = 'p-1.5 rounded-md text-gray-500 hover:text-gray-900 hover:bg-gray-100 disabled:opacity-40';
 
-function ToolEndToEnd({ usage, version, sources }: { usage: Usage; version: Version; sources: Source[] }) {
+function ToolEndToEnd({ usage, version, sources, colorFor }: { usage: Usage; version: Version; sources: Source[]; colorFor: (name: string) => string }) {
     const [mode, setMode] = useState<Mode>('sous');
     const [filter, setFilter] = useState('');
     const [fiche, setFiche] = useState(false);
@@ -281,6 +282,7 @@ function ToolEndToEnd({ usage, version, sources }: { usage: Usage; version: Vers
 
             <div className="p-5 space-y-4">
                 {exportError && <p className="text-sm text-red-700 flex items-center gap-1.5"><AlertCircle className="w-4 h-4" />{exportError}</p>}
+                <ExchangesPanel tool={usage.name} sources={concerned} colorOf={colorFor} />
                 {listed.map(s => <ProcedureCard key={s.id} source={s} tool={usage.name} mode={mode} fold={fold} />)}
                 {!listed.length && <p className="text-sm text-gray-400 py-8 text-center">{fq ? 'Aucune procédure ne correspond.' : `Aucune procédure ${label} n’utilise cet applicatif.`}</p>}
             </div>
@@ -485,6 +487,94 @@ function Fold({ label, text, count, open: initial = false, children }: { label: 
                 <ChevronDown className={`w-3 h-3 transition-transform ${open ? '' : '-rotate-90'}`} />{label}{count ? ` (${count})` : ''}
             </button>
             {open ? <div className="mt-1">{body}</div> : text ? <p className="mt-0.5 text-xs text-gray-500 truncate">{text}</p> : null}
+        </div>
+    );
+}
+
+/** Échanges de l'applicatif avec les autres, déduits des procédures : même étape, passage de l'un à l'autre. */
+function ExchangesPanel({ tool, sources, colorOf: dot }: { tool: string; sources: Source[]; colorOf: (name: string) => string }) {
+    const exchanges = useMemo(() => toolExchanges(sources, tool), [sources, tool]);
+    const [open, setOpen] = useState(true);
+    const [detail, setDetail] = useState<string | null>(null);
+    const [all, setAll] = useState(false);
+    if (!exchanges.length) return null;
+    const shown = all ? exchanges : exchanges.slice(0, 6);
+    return (
+        <section className="bg-white border border-gray-200 rounded-xl overflow-hidden" aria-label="Échanges avec les autres applicatifs">
+            <button type="button" onClick={() => setOpen(o => !o)} aria-expanded={open}
+                className={`w-full px-4 py-2.5 flex items-center gap-2 text-left hover:bg-gray-50 ${open ? 'border-b border-gray-100' : ''}`}>
+                <ChevronDown className={`w-4 h-4 text-gray-400 transition-transform ${open ? '' : '-rotate-90'}`} />
+                <span className="text-sm font-semibold text-gray-900">Échanges avec les autres applicatifs</span>
+                <span className="text-xs text-gray-500">{plural(exchanges.length, 'applicatif')}, déduits de l&apos;enchaînement des étapes</span>
+            </button>
+            {open && (
+                <table className="w-full text-xs">
+                    <thead>
+                        <tr className="text-gray-500 text-left">
+                            <th className="px-4 py-2 font-medium">Applicatif</th>
+                            <th className="px-3 py-2 font-medium text-center" title="Étapes qui portent les deux applicatifs">Même étape</th>
+                            <th className="px-3 py-2 font-medium text-center" title={`Une étape ${tool}, puis une étape de l'autre applicatif`}>{tool} puis lui</th>
+                            <th className="px-3 py-2 font-medium text-center" title={`Une étape de l'autre applicatif, puis une étape ${tool}`}>Lui puis {tool}</th>
+                            <th className="px-3 py-2 font-medium text-center">Procédures</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {shown.map(e => {
+                            const on = detail === e.name;
+                            return (
+                                <Fragment key={e.name}>
+                                    <tr onClick={() => setDetail(on ? null : e.name)} aria-expanded={on}
+                                        className={`cursor-pointer border-t border-gray-100 ${on ? 'bg-[#EEF7F8]' : 'hover:bg-gray-50'}`}>
+                                        <td className="px-4 py-2">
+                                            <span className="flex items-center gap-2 font-medium text-gray-900">
+                                                <ChevronDown className={`w-3.5 h-3.5 text-gray-400 transition-transform ${on ? '' : '-rotate-90'}`} />
+                                                <span className="w-2 h-2 rounded-full" style={{ backgroundColor: dot(e.name) }} />{e.name}
+                                            </span>
+                                        </td>
+                                        <Num n={e.together.length} /><Num n={e.outgoing.length} /><Num n={e.incoming.length} /><Num n={e.procedures} />
+                                    </tr>
+                                    {on && (
+                                        <tr className="bg-[#F7FBFC]">
+                                            <td colSpan={5} className="px-10 py-3 space-y-3">
+                                                <ExchangeList title="Sur la même étape" steps={e.together} />
+                                                <ExchangeList title={`${tool} puis ${e.name}`} steps={e.outgoing} />
+                                                <ExchangeList title={`${e.name} puis ${tool}`} steps={e.incoming} />
+                                            </td>
+                                        </tr>
+                                    )}
+                                </Fragment>
+                            );
+                        })}
+                    </tbody>
+                </table>
+            )}
+            {open && exchanges.length > 6 && (
+                <button type="button" onClick={() => setAll(a => !a)} className="w-full py-2 text-xs text-[#0B6E80] hover:bg-gray-50 border-t border-gray-100">
+                    {all ? 'Afficher moins' : `Afficher les ${exchanges.length} applicatifs`}
+                </button>
+            )}
+        </section>
+    );
+}
+
+const Num = ({ n }: { n: number }) => <td className={`px-3 py-2 text-center tabular-nums ${n ? 'text-gray-800' : 'text-gray-300'}`}>{n}</td>;
+
+function ExchangeList({ title, steps }: { title: string; steps: ExchangeStep[] }) {
+    if (!steps.length) return null;
+    const byProc = new Map<string, ExchangeStep[]>();
+    for (const s of steps) byProc.set(s.procTitle, [...(byProc.get(s.procTitle) ?? []), s]);
+    return (
+        <div>
+            <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-500 mb-1">{title} ({steps.length})</p>
+            <ul className="space-y-1">
+                {[...byProc].map(([proc, list]) => (
+                    <li key={proc} className="text-gray-700">
+                        <span className="font-medium text-gray-900">{proc}</span>
+                        <span className="text-gray-500"> : </span>
+                        {list.map((s, i) => <span key={i}>{i ? ' ; ' : ''}{s.to ? <>« {s.from} », puis « {s.to} »</> : <>« {s.from} »</>}</span>)}
+                    </li>
+                ))}
+            </ul>
         </div>
     );
 }

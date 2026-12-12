@@ -211,9 +211,13 @@ class DossierWordTest(unittest.TestCase):
             title="Crédit documentaire import", ref="SP07-01", image="data:image/png;base64," + png,
             steps=[r.DossierStep(id="2", etape="Saisir le crédit", acteur="Back-office", applicatifs="TI+, Swift Alliance",
                                  description="Saisie dans TI+.", ecrans=["Saisie LC"])],
-            regles=["Toute ouverture est saisie dans TI+."])])
+            regles=["Toute ouverture est saisie dans TI+."])],
+            echanges=[r.DossierEchange(applicatif="SWIFT", meme_etape=1, sortants=2, entrants=0, procedures=1)])
         res = r.dossier_word(body)
         self.assertIn("Dossier Nova D cision.docx", res.headers["content-disposition"])
         text = "\n".join(p.text for p in Document(io.BytesIO(res.body)).paragraphs)
         self.assertIn("Dossier applicatif : Nova Décision", text)
         self.assertIn("Règles de gestion qui citent Nova Décision", text)
+        self.assertIn("Échanges avec les autres applicatifs", text)
+        cells = [c.text for t in Document(io.BytesIO(res.body)).tables for row in t.rows for c in row.cells]
+        self.assertIn("SWIFT", cells)

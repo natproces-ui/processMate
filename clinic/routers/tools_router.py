@@ -207,10 +207,19 @@ class DossierProcedure(BaseModel):
     regles: List[str] = []
 
 
+class DossierEchange(BaseModel):
+    applicatif: str
+    meme_etape: int = 0
+    sortants: int = 0
+    entrants: int = 0
+    procedures: int = 0
+
+
 class DossierBody(BaseModel):
     tool: str
     version: str = "AS IS"
     procedures: List[DossierProcedure]
+    echanges: List[DossierEchange] = []
 
 
 @router.post("/dossier-word")
@@ -264,6 +273,13 @@ def dossier_word(body: DossierBody):
     table(["Procédure", "Réf.", "Étapes", "Acteurs"],
           [[p.title, p.ref, len(p.steps), ", ".join(sorted({s.acteur for s in p.steps if s.acteur}))] for p in body.procedures],
           [7.5, 2.5, 1.5, 5.5])
+
+    if body.echanges:
+        doc.add_heading("Échanges avec les autres applicatifs", 1)
+        doc.add_paragraph("Déduits de l'enchaînement des étapes : deux applicatifs sur une même étape, ou une étape de l'un suivie d'une étape de l'autre.")
+        table(["Applicatif", "Même étape", f"{body.tool} puis lui", f"Lui puis {body.tool}", "Procédures"],
+              [[e.applicatif, e.meme_etape, e.sortants, e.entrants, e.procedures] for e in body.echanges],
+              [5.5, 2.5, 3, 3, 2.5])
 
     for p in body.procedures:
         doc.add_page_break()
