@@ -315,6 +315,9 @@ async def generate_specification(
         logger.exception(f"[specs/generate] Erreur Gemini : {exc}")
         raise HTTPException(500, f"Erreur de génération : {exc}")
 
+    if scope_type == "applicatif":
+        sfd.meta.nom_projet = title  # le modèle reformule parfois le titre : celui demandé fait foi
+
     # 5. Persister en Supabase
     now = datetime.utcnow().isoformat()
     row = {
