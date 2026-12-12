@@ -189,7 +189,7 @@ class ProDoc:
         p = d.add_paragraph(); p.paragraph_format.space_after = Pt(6)
         r = p.add_run(kicker); r.font.size = Pt(11); r.font.color.rgb = rgb(PETROLE); r.font.bold = True
         p = d.add_paragraph(); p.paragraph_format.space_after = Pt(6); p.paragraph_format.line_spacing = 1.05
-        r = p.add_run(self.title); r.font.size = Pt(32); r.font.color.rgb = rgb(ENCRE); _font(r, TITRE)
+        r = p.add_run(self.title); r.font.size = Pt(30); r.font.bold = True; r.font.color.rgb = rgb(ENCRE); _font(r, TITRE)
         if self.subtitle:
             p = d.add_paragraph(); r = p.add_run(self.subtitle); r.font.size = Pt(13); r.font.color.rgb = rgb(GRIS)
         bar = d.add_paragraph(); bar.paragraph_format.space_after = Pt(18); _para_border_bottom(bar, PETROLE, 12)

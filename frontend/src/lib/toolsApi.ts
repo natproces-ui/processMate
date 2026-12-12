@@ -13,7 +13,22 @@ export interface Tool {
   color: string | null;
   /** Charte graphique (CSS) appliquée aux pages HTML des écrans de l'applicatif. */
   design_css?: string | null;
+  // Fiche d'identité (clinic/database/tools_identite.sql) : absente tant que le script n'est pas appliqué
+  description?: string | null;
+  vendor?: string | null;
+  business_owner?: string | null;
+  it_owner?: string | null;
+  lifecycle?: ToolLifecycle | null;
+  criticality?: ToolCriticality | null;
 }
+
+export type ToolLifecycle = 'en_projet' | 'en_service' | 'en_remplacement' | 'retire';
+export type ToolCriticality = 'haute' | 'moyenne' | 'faible';
+export type ToolIdentity = Pick<Tool, 'description' | 'vendor' | 'business_owner' | 'it_owner' | 'lifecycle' | 'criticality'>;
+export const LIFECYCLE_LABELS: Record<ToolLifecycle, string> = {
+  en_projet: 'En projet', en_service: 'En service', en_remplacement: 'En remplacement', retire: 'Retiré',
+};
+export const CRITICALITY_LABELS: Record<ToolCriticality, string> = { haute: 'Haute', moyenne: 'Moyenne', faible: 'Faible' };
 
 // case = case à cocher, fichier = dépôt de pièce, affichage = valeur affichée (non saisie)
 export type ToolFieldType = 'texte' | 'nombre' | 'date' | 'liste' | 'case' | 'fichier' | 'affichage';
@@ -185,6 +200,13 @@ export const toolsApi = {
       method: 'PUT',
       body: JSON.stringify({ name }),
     }, 60_000),
+
+  /** Fiche d'identité : une chaîne vide efface la valeur */
+  updateIdentity: (toolId: string, identity: { [K in keyof ToolIdentity]?: string }) =>
+    fetchJSON<{ success: boolean; tool: Tool }>(`/api/tools/${toolId}`, {
+      method: 'PUT',
+      body: JSON.stringify(identity),
+    }),
 
   usages: (toolId: string) =>
     fetchJSON<{ success: boolean; usages: ToolUsage[] }>(`/api/tools/${toolId}/usages`),

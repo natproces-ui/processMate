@@ -126,6 +126,15 @@ class RoutesTest(unittest.TestCase):
         self.assertEqual(res["tool"]["name"], "Outil neuf")
         self.assertEqual(self.audits, ["applicatif.renomme"])
 
+    def test_identite(self):
+        res = r.update_tool("t3", r.ToolUpdate(business_owner="  Direction   des opérations ", lifecycle="en_service", vendor=""), req())
+        self.assertEqual(res["tool"]["business_owner"], "Direction des opérations")
+        self.assertEqual(res["tool"]["lifecycle"], "en_service")
+        self.assertIsNone(res["tool"]["vendor"])
+        with self.assertRaises(HTTPException) as e:
+            r.update_tool("t3", r.ToolUpdate(criticality="extreme"), req())
+        self.assertEqual(e.exception.status_code, 400)
+
     def test_renommer_vers_un_nom_pris(self):
         with self.assertRaises(HTTPException) as e:
             r.update_tool("t1", r.ToolUpdate(name="sharepoint"), req())
@@ -216,7 +225,9 @@ class DossierWordTest(unittest.TestCase):
                                        details=[r.DossierEchangeDetail(nature="Même étape", procedure="Crédit documentaire import", etape="Saisir le crédit")])],
             fiche=r.DossierFiche(ecrans=[r.DossierEcran(name="Événement Ouverture", description="Création.", image="data:image/png;base64," + png,
                                                          fields=[r.DossierChamp(name="Montant", field_type="nombre", required=True)])],
-                                 codes=[r.DossierLigne(type="transaction", name="MT700", description="Ouverture")]))
+                                 codes=[r.DossierLigne(type="transaction", name="MT700", description="Ouverture")],
+                                 description="Gère les engagements par signature.", editeur="Éditeur X",
+                                 responsable_metier="Direction des opérations", cycle_de_vie="En service"))
         res = r.dossier_word(body)
         self.assertIn("Dossier Nova D cision.docx", res.headers["content-disposition"])
         text = "\n".join(p.text for p in Document(io.BytesIO(res.body)).paragraphs)
@@ -229,3 +240,7 @@ class DossierWordTest(unittest.TestCase):
         self.assertEqual(len(Document(io.BytesIO(res.body)).inline_shapes), 2)  # l'écran et le sous-logigramme
         cells = [c.text for t in Document(io.BytesIO(res.body)).tables for row in t.rows for c in row.cells]
         self.assertIn("SWIFT", cells)
+        # identité : rôle en tête de la partie 1, responsables et cycle de vie en fiche et en page de garde
+        self.assertIn("Gère les engagements par signature.", text)
+        for v in ("Responsable métier", "Direction des opérations", "Cycle de vie", "En service", "Éditeur X"):
+            self.assertIn(v, cells)

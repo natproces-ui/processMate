@@ -12,7 +12,7 @@ import { rulesCiting, toolExchanges, toolSteps, toolSubWorkflow, type Exchange }
 import { loadToolDetail } from '@/components/orchestration/StepScreensPicker';
 import { xlsxPro, type XSheet } from '@/lib/xlsxPro';
 import { screenPng } from '@/lib/screenImage';
-import type { ToolDetail } from '@/lib/toolsApi';
+import { LIFECYCLE_LABELS, CRITICALITY_LABELS, type ToolDetail } from '@/lib/toolsApi';
 import type { Table1Row } from '@/logic/types';
 import type { TaskEnrichment } from '@/logic/bpmnTypes';
 
@@ -156,6 +156,10 @@ export async function dossierWord(d: Dossier, onProgress?: (label: string) => vo
         body: JSON.stringify({
             tool: d.tool, version: d.version, procedures,
             fiche: f ? {
+                description: f.tool.description || '', editeur: f.tool.vendor || '',
+                responsable_metier: f.tool.business_owner || '', responsable_it: f.tool.it_owner || '',
+                cycle_de_vie: f.tool.lifecycle ? LIFECYCLE_LABELS[f.tool.lifecycle] : '',
+                criticite: f.tool.criticality ? CRITICALITY_LABELS[f.tool.criticality] : '',
                 ecrans,
                 codes: f.codes.map(c => ({ type: c.code_type, name: c.code, description: c.description })),
                 regles: f.business_rules.map(r => ({ type: r.rule_type, name: r.rule, description: r.description })),

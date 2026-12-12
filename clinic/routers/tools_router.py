@@ -47,6 +47,18 @@ class ToolUpdate(BaseModel):
     color: Optional[str] = None
     # Charte graphique de l'applicatif (CSS), appliquée à la page HTML de chacun de ses écrans
     design_css: Optional[str] = None
+    # Fiche d'identité (database/tools_identite.sql) ; une chaîne vide efface la valeur
+    description: Optional[str] = None
+    vendor: Optional[str] = None
+    business_owner: Optional[str] = None
+    it_owner: Optional[str] = None
+    lifecycle: Optional[str] = None
+    criticality: Optional[str] = None
+
+
+_IDENTITE = ("description", "vendor", "business_owner", "it_owner", "lifecycle", "criticality")
+LIFECYCLE_FR = {"en_projet": "En projet", "en_service": "En service", "en_remplacement": "En remplacement", "retire": "Retiré"}
+CRITICALITY_FR = {"haute": "Haute", "moyenne": "Moyenne", "faible": "Faible"}
 
 
 class ToolScreenUpdate(BaseModel):
@@ -245,6 +257,13 @@ class DossierLigne(BaseModel):
 
 
 class DossierFiche(BaseModel):
+    # identité (libellés déjà en français : « En service », « Haute »)
+    description: str = ""
+    editeur: str = ""
+    responsable_metier: str = ""
+    responsable_it: str = ""
+    cycle_de_vie: str = ""
+    criticite: str = ""
     ecrans: List[DossierEcran] = []
     codes: List[DossierLigne] = []
     regles: List[DossierLigne] = []
@@ -297,6 +316,10 @@ def dossier_word(body: DossierBody):
                header_label=f"Dossier applicatif {tool}, {body.version}")
     facts = [("Applicatif", tool), ("Processus", body.version), ("Procédures", str(len(procs))),
              ("Étapes réalisées avec l'applicatif", str(n_steps))]
+    identite = [("Éditeur", fiche.editeur), ("Responsable métier", fiche.responsable_metier),
+                ("Responsable informatique", fiche.responsable_it), ("Cycle de vie", fiche.cycle_de_vie),
+                ("Criticité", fiche.criticite)]
+    facts[1:1] = [(k, v) for k, v in identite if v]
     if fiche.ecrans:
         facts.append(("Écrans décrits", str(len(fiche.ecrans))))
     if body.echanges:
@@ -317,6 +340,10 @@ def dossier_word(body: DossierBody):
 
     # ── 1. Rôle de l'applicatif ────────────────────────────────────────────────
     n = partie("Rôle de l'applicatif")
+    # identité d'abord : ce que l'applicatif fait, qui en répond, où il en est
+    if fiche.description:
+        d.callout(fiche.description)
+    d.fields(identite, label_cm=4.4)
     figures = [(str(len(procs)), _plural(len(procs), "procédure").split(" ", 1)[1]),
                (str(n_steps), _plural(n_steps, "étape").split(" ", 1)[1])]
     if fiche.ecrans:
@@ -528,7 +555,21 @@ def update_tool(tool_id: str, body: ToolUpdate, request: Request):
                   {"avant": current["name"], "apres": new, "procedures": renamed})
         if not updates:
             return {"success": True, "tool": current, "procedures_updated": 0}
-    result = db.table("tools").update(updates).eq("id", tool_id).execute()
+    for k in _IDENTITE:
+        if k in updates:
+            updates[k] = " ".join(updates[k].split()) if k != "description" else updates[k].strip()
+            updates[k] = updates[k] or None
+    if updates.get("lifecycle") and updates["lifecycle"] not in LIFECYCLE_FR:
+        raise HTTPException(400, "Cycle de vie inconnu")
+    if updates.get("criticality") and updates["criticality"] not in CRITICALITY_FR:
+        raise HTTPException(400, "Criticité inconnue")
+    try:
+        result = db.table("tools").update(updates).eq("id", tool_id).execute()
+    except Exception as e:
+        if any(k in updates for k in _IDENTITE) and ("column" in str(e).lower() or "PGRST204" in str(e)):
+            raise HTTPException(409, "La fiche d'identité n'est pas encore installée en base : "
+                                     "appliquer le script clinic/database/tools_identite.sql.")
+        raise
     if not result.data:
         raise HTTPException(404, "Outil introuvable")
     return {"success": True, "tool": result.data[0], "procedures_updated": renamed}

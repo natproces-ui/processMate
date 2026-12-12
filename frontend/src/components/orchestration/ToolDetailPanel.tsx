@@ -11,13 +11,14 @@
 import { useEffect, useState } from 'react';
 import {
     X, Plus, Trash2, Sparkles, Loader2, Upload, Monitor,
-    AlertCircle, Check, Hash, ClipboardList, Database, Pencil, GitMerge,
+    AlertCircle, Check, Hash, ClipboardList, Database, Pencil, GitMerge, Info,
 } from 'lucide-react';
 import {
     toolsApi, type ToolDetail, type ToolScreen, type ToolCode,
     type ToolFieldType, type ToolCodeType, type ExtractedField,
     type ToolRuleType, type ToolDataNature,
     type ToolBusinessRule, type ToolDataEntity, type ScreenUsage, type Tool, type ToolUsage, splitToolNames,
+    type ToolIdentity, LIFECYCLE_LABELS, CRITICALITY_LABELS,
 } from '@/lib/toolsApi';
 import ReportToolIssueButton from '@/components/shared/ReportToolIssueButton';
 import { useAuth } from '@/context/AuthContext';
@@ -173,6 +174,7 @@ function OneToolPanel({ toolName, onClose, switcher }: ToolDetailPanelProps & { 
 
                     {detail && toolId && (
                         <>
+                            <IdentitySection tool={detail.tool} editable={editable} onSaved={tool => setDetail({ ...detail, tool: { ...detail.tool, ...tool } })} />
                             <ScreensSection toolId={toolId} screens={detail.screens} onReload={() => load(toolId)} />
                             <CodesSection toolId={toolId} codes={detail.codes} onReload={() => load(toolId)} />
                             <RulesSection toolId={toolId} rules={detail.business_rules} onReload={() => load(toolId)} />
@@ -322,6 +324,108 @@ function ToolStewardBar({ tool, onRenamed, onGone }: {
             {error && (
                 <p className="text-xs text-red-700 flex items-center gap-1.5 pb-1"><AlertCircle className="w-3.5 h-3.5 shrink-0" />{error}</p>
             )}
+        </div>
+    );
+}
+
+// ─── Identité ───────────────────────────────────────────────────
+// Ce qu'on demande d'abord à un référentiel applicatif : à quoi il sert, qui en répond, où il en est, ce qu'il pèse.
+// Champs modifiables directement, un seul Enregistrer quand quelque chose a changé.
+
+type IdentityKey = keyof ToolIdentity;
+const IDENTITY_KEYS: IdentityKey[] = ['description', 'vendor', 'business_owner', 'it_owner', 'lifecycle', 'criticality'];
+
+function IdentitySection({ tool, editable, onSaved }: { tool: Tool; editable: boolean; onSaved: (tool: Tool) => void }) {
+    const initial = () => Object.fromEntries(IDENTITY_KEYS.map(k => [k, tool[k] ?? ''])) as Record<IdentityKey, string>;
+    const [form, setForm] = useState(initial);
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState<string | null>(null);
+    const [saved, setSaved] = useState(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    useEffect(() => { setForm(initial()); setError(null); }, [tool.id]);
+    // les colonnes n'existent qu'une fois le script SQL appliqué
+    const installed = 'criticality' in tool;
+    const changed = IDENTITY_KEYS.filter(k => form[k] !== (tool[k] ?? ''));
+    const set = (k: IdentityKey, v: string) => { setForm(f => ({ ...f, [k]: v })); setSaved(false); };
+
+    const save = async () => {
+        setBusy(true); setError(null);
+        try {
+            const res = await toolsApi.updateIdentity(tool.id, Object.fromEntries(changed.map(k => [k, form[k]])));
+            onSaved(res.tool); setForm(Object.fromEntries(IDENTITY_KEYS.map(k => [k, res.tool[k] ?? ''])) as Record<IdentityKey, string>);
+            setSaved(true);
+        } catch (e: any) {
+            setError(e.message || 'Enregistrement impossible');
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    const input = 'w-full px-2.5 py-1.5 text-sm text-gray-900 border border-gray-200 rounded-lg bg-white focus:outline-none focus:border-[#0B6E80]';
+    const label = 'block text-xs font-medium text-gray-600 mb-1';
+    const text = (k: IdentityKey, title: string, placeholder: string) => (
+        <label className="block">
+            <span className={label}>{title}</span>
+            {editable
+                ? <input value={form[k]} onChange={e => set(k, e.target.value)} placeholder={placeholder} className={input} />
+                : <span className="block text-sm text-gray-900 min-h-[1.5rem]">{form[k] || 'Non renseigné'}</span>}
+        </label>
+    );
+    const choice = (k: IdentityKey, title: string, options: Record<string, string>) => (
+        <label className="block">
+            <span className={label}>{title}</span>
+            {editable
+                ? <select value={form[k]} onChange={e => set(k, e.target.value)} className={input}>
+                    <option value="">Non renseigné</option>
+                    {Object.entries(options).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+                </select>
+                : <span className="block text-sm text-gray-900 min-h-[1.5rem]">{options[form[k]] || 'Non renseigné'}</span>}
+        </label>
+    );
+
+    return (
+        <div className="space-y-3">
+            <div className="flex items-center justify-between">
+                <h4 className="text-sm font-bold text-gray-800 flex items-center gap-1.5">
+                    <Info className="w-4 h-4 text-gray-700" />Identité
+                </h4>
+                {saved && !changed.length && <span className="text-xs text-[#0B6E80] flex items-center gap-1"><Check className="w-3.5 h-3.5" />Enregistré</span>}
+            </div>
+            {!installed ? (
+                <p className="text-xs text-gray-600 px-1">
+                    Rôle, éditeur, responsables, cycle de vie et criticité seront disponibles une fois la base mise à jour
+                    (script clinic/database/tools_identite.sql).
+                </p>
+            ) : (
+                <>
+                    <label className="block">
+                        <span className={label}>Rôle de l&apos;applicatif</span>
+                        {editable
+                            ? <textarea value={form.description} onChange={e => set('description', e.target.value)} rows={2}
+                                placeholder="Ce qu'il permet de faire, en une ou deux phrases"
+                                className={`${input} resize-y`} />
+                            : <span className="block text-sm text-gray-900">{form.description || 'Non renseigné'}</span>}
+                    </label>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        {text('vendor', 'Éditeur', 'Éditeur ou fournisseur')}
+                        {text('business_owner', 'Responsable métier', 'Direction ou personne')}
+                        {text('it_owner', 'Responsable informatique', 'Équipe ou personne')}
+                        {choice('lifecycle', 'Cycle de vie', LIFECYCLE_LABELS)}
+                        {choice('criticality', 'Criticité', CRITICALITY_LABELS)}
+                    </div>
+                    {editable && changed.length > 0 && (
+                        <div className="flex items-center justify-end gap-2">
+                            <button type="button" onClick={() => { setForm(initial()); setError(null); }}
+                                className="px-2.5 py-1.5 text-xs text-gray-600 hover:bg-gray-100 rounded-lg">Annuler</button>
+                            <button type="button" onClick={save} disabled={busy}
+                                className="px-3 py-1.5 text-xs font-semibold text-white bg-[#0B6E80] hover:bg-[#095a69] rounded-lg disabled:opacity-50">
+                                {busy ? 'Enregistrement…' : 'Enregistrer'}
+                            </button>
+                        </div>
+                    )}
+                </>
+            )}
+            {error && <p className="text-xs text-red-700 flex items-center gap-1.5"><AlertCircle className="w-3.5 h-3.5 shrink-0" />{error}</p>}
         </div>
     );
 }
