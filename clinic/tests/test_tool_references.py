@@ -143,6 +143,22 @@ class RoutesTest(unittest.TestCase):
         self.assertEqual(usages, [{"workflow_id": "w1", "procedure_title": "Ouverture", "tobe": False,
                                    "steps": [{"id": "1", "name": "Saisir"}]}])
 
+    def test_inventaire(self):
+        self.db.rows("workflows")[0]["workflow_json"].append({"id": "6", "étape": "Envoyer", "outil": "E-mail, SHAREPOINT"})
+        inv = r.tools_inventory()
+        by = {t["name"]: t for t in inv["tools"]}
+        self.assertEqual((by["Share point"]["etapes"], by["Share point"]["screens"]), (1, 1))
+        self.assertEqual(by["SharePoint"]["etapes"], 1)  # « SHAREPOINT » dans une valeur à deux applicatifs
+        self.assertEqual(inv["unreferenced"], [{"name": "Amplitude", "etapes": 1, "procedures": 1}, {"name": "E-mail", "etapes": 1, "procedures": 1}])
+        # « Share point » et « SharePoint » : même écriture à la ponctuation près, proposés ensemble
+        self.assertEqual([[x["name"] for x in g] for g in inv["variants"]], [["Share point", "SharePoint"]])
+
+    def test_rattacher(self):
+        res = r.attach_names("t2", r.ToolAttach(names=["Share point"]), req())
+        self.assertEqual(res["procedures_updated"], 1)
+        self.assertEqual(self.db.rows("workflows")[0]["workflow_json"][0]["outil"], "SharePoint")
+        self.assertEqual(self.audits, ["applicatif.rattache"])
+
     def test_fusionner(self):
         res = r.merge_tool("t1", r.ToolMerge(into_id="t2"), req())
         self.assertEqual(res["procedures_updated"], 1)

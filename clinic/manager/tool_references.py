@@ -115,3 +115,21 @@ def rename_everywhere(db, olds: Iterable[str], new: str) -> int:
             db.table("workflows").update({"workflow_json": workflow, "enrichments_json": enrichments}).eq("id", wf["id"]).execute()
             sessions.add(wf.get("session_id") or wf["id"])
     return len(sessions)
+
+
+def spelling_key(name: Optional[str]) -> str:
+    """Même outil, autre écriture : sans accents, majuscules, espaces ni ponctuation, « @ » lu « a »
+    (« NOV@BANK » = « Nova bank », « Swift Aliance » ≠ « Swift Alliance »). Sert à proposer, jamais à unifier d'office."""
+    import unicodedata
+    s = unicodedata.normalize("NFKD", name or "").encode("ascii", "ignore").decode().lower().replace("@", "a")
+    return re.sub(r"[^a-z0-9+]", "", s)
+
+
+def names_in(value: Optional[str], referential: Set[str]) -> List[str]:
+    """Les applicatifs cités par une valeur « outil » (noms du référentiel normalisés : valeur entière d'abord)."""
+    v = (value or "").strip()
+    if not v:
+        return []
+    if norm(v) in referential:
+        return [v]
+    return [p.strip() for p in _parts(v)[::2] if p.strip()]

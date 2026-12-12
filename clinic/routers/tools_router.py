@@ -13,7 +13,7 @@ import json
 import logging
 import os
 import uuid
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from google.genai import types as genai_types
@@ -122,6 +122,68 @@ def create_tool(body: ToolCreate):
 
     result = db.table("tools").insert({"name": name, "color": body.color}).execute()
     return {"success": True, "tool": result.data[0], "created": True}
+
+
+# ─── Gestion des applicatifs (Référentiel > Applicatifs) ──────
+
+@router.get("/inventory")
+def tools_inventory():
+    """Les applicatifs du référentiel avec leur usage, les noms cités par des étapes sans être au référentiel,
+    et les écritures d'un même nom à unifier (proposées, jamais appliquées d'office)."""
+    import collections
+    from manager.tool_references import names_in, norm, spelling_key
+    from routers.orchestration_router import _get_latest_workflows
+    db = get_supabase()
+    tools = db.table("tools").select("id, name, color").order("name").execute().data or []
+    screens = collections.Counter(s["tool_id"] for s in db.table("tool_screens").select("tool_id").execute().data or [])
+    refs = {norm(t["name"]) for t in tools}
+    steps: Dict[str, int] = collections.Counter()
+    procs: Dict[str, set] = collections.defaultdict(set)
+    spelling: Dict[str, collections.Counter] = collections.defaultdict(collections.Counter)
+    for wf in _get_latest_workflows():
+        for w in (wf, wf.get("_tobe")):
+            if not w:
+                continue
+            for row in w.get("workflow_json") or []:
+                if not isinstance(row, dict):
+                    continue
+                for n in names_in(row.get("outil"), refs):
+                    steps[norm(n)] += 1
+                    procs[norm(n)].add(wf["id"])
+                    spelling[norm(n)][n] += 1
+    out_tools = [{**t, "screens": screens.get(t["id"], 0), "etapes": steps.get(norm(t["name"]), 0),
+                  "procedures": len(procs.get(norm(t["name"]), ()))} for t in tools]
+    unreferenced = sorted(({"name": spelling[k].most_common(1)[0][0], "etapes": steps[k], "procedures": len(procs[k])}
+                           for k in steps if k not in refs), key=lambda u: (-u["etapes"], u["name"].casefold()))
+    groups: Dict[str, list] = collections.defaultdict(list)
+    for t in out_tools:
+        groups[spelling_key(t["name"])].append({"name": t["name"], "tool_id": t["id"], "etapes": t["etapes"]})
+    for u in unreferenced:
+        groups[spelling_key(u["name"])].append({"name": u["name"], "tool_id": None, "etapes": u["etapes"]})
+    variants = [sorted(g, key=lambda x: (x["tool_id"] is None, -x["etapes"])) for g in groups.values() if len(g) > 1]
+    return {"success": True, "tools": out_tools, "unreferenced": unreferenced, "variants": variants}
+
+
+class ToolAttach(BaseModel):
+    names: List[str]
+
+
+@router.post("/{tool_id}/attach")
+def attach_names(tool_id: str, body: ToolAttach, request: Request):
+    """Rattacher à un applicatif du référentiel des noms cités par des étapes (autre écriture, ancien nom) :
+    ces noms sont remplacés par le sien dans toutes les procédures."""
+    access = _require_steward(request)
+    names = [n for n in (" ".join(x.split()) for x in body.names) if n]
+    if not names:
+        raise HTTPException(400, "Aucun nom à rattacher")
+    db = get_supabase()
+    tool = _tool_or_404(db, tool_id)
+    from manager.tool_references import rename_everywhere
+    renamed = rename_everywhere(db, names, tool["name"])
+    from manager.access_control import audit, current_org
+    audit("applicatif.rattache", access.user, current_org(request), "tool", tool_id,
+          {"noms": names, "applicatif": tool["name"], "procedures": renamed})
+    return {"success": True, "tool": tool, "procedures_updated": renamed}
 
 
 @router.get("/{tool_id}")

@@ -95,6 +95,14 @@ export interface ToolUsage {
   steps: { id: string; name: string }[];
 }
 
+export interface ToolInventory {
+  tools: (Tool & { screens: number; etapes: number; procedures: number })[];
+  /** cités par des étapes, absents du référentiel */
+  unreferenced: { name: string; etapes: number; procedures: number }[];
+  /** écritures d'un même nom (casse, espaces, ponctuation, @) ; tool_id null = hors référentiel */
+  variants: { name: string; tool_id: string | null; etapes: number }[][];
+}
+
 /** Nom comparable : « Share  point » et « share point » désignent le même applicatif. */
 export function normToolName(name: string | null | undefined): string {
   return (name ?? '').trim().split(/\s+/).filter(Boolean).join(' ').toLocaleLowerCase('fr');
@@ -168,6 +176,17 @@ export const toolsApi = {
     fetchJSON<{ success: boolean; tool: Tool; procedures_updated: number }>(`/api/tools/${toolId}/merge`, {
       method: 'POST',
       body: JSON.stringify({ into_id: intoId }),
+    }, 60_000),
+
+  /** Référentiel > Applicatifs : usage de chaque applicatif, noms cités hors référentiel, écritures à unifier. */
+  inventory: () =>
+    fetchJSON<ToolInventory & { success: boolean }>('/api/tools/inventory', undefined, 30_000),
+
+  /** Remplacer, dans toutes les procédures, des noms cités par celui de l'applicatif. */
+  attach: (toolId: string, names: string[]) =>
+    fetchJSON<{ success: boolean; tool: Tool; procedures_updated: number }>(`/api/tools/${toolId}/attach`, {
+      method: 'POST',
+      body: JSON.stringify({ names }),
     }, 60_000),
 
   remove: (toolId: string) =>

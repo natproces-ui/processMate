@@ -51,6 +51,7 @@ const CorrectionsPanel  = dynamic(() => import('@/components/orchestration/Corre
 const ProjectsPortfolio = dynamic(() => import('@/components/orchestration/ProjectsPortfolio'),      { loading: PanelSkeleton });
 const TaxonomyTree      = dynamic(() => import('@/components/orchestration/TaxonomyTree'),           { loading: PanelSkeleton });
 const BianServiceMap    = dynamic(() => import('@/components/orchestration/BianServiceMap'),         { loading: PanelSkeleton });
+const ApplicatifsReferentiel = dynamic(() => import('@/components/orchestration/ApplicatifsReferentiel'), { loading: PanelSkeleton });
 
 // Modules externes — montés dans le même shell
 const SttPanel = dynamic(() => import('@/components/processmate/SttPanel'), { loading: PanelSkeleton, ssr: false });
@@ -111,7 +112,8 @@ function ProceduresPanel({
     isAdmin: boolean;
     title: string;
 }) {
-    const [subTab, setSubTab] = useState<'modifier' | 'creer'>('modifier');
+    const [subTab, setSubTab] = useState<'modifier' | 'creer' | 'applicatifs'>(() =>
+        (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('vue') === 'applicatifs') ? 'applicatifs' : 'modifier');
     const [creatingFor, setCreatingFor] = useState<{ id: string; name: string } | null>(null);
     const [newProcName, setNewProcName] = useState('');
     const [saving, setSaving] = useState(false);
@@ -148,6 +150,7 @@ function ProceduresPanel({
                 {([
                     { id: 'modifier' as const, label: 'Liste' },
                     { id: 'creer' as const, label: 'Carte' },
+                    { id: 'applicatifs' as const, label: 'Applicatifs' },
                 ]).map(tab => (
                     <button
                         key={tab.id}
@@ -212,6 +215,11 @@ function ProceduresPanel({
                         title={title}
                     />
                 </div>
+                {subTab === 'applicatifs' && (
+                    <div className="absolute inset-0 overflow-y-auto">
+                        <ApplicatifsReferentiel />
+                    </div>
+                )}
             </div>
         </div>
     );
