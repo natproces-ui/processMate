@@ -66,6 +66,8 @@ const FRAME = '#A8B3BB';
 const DOC_DIAGRAM_CSS = `marker path{fill:${LINE}!important;stroke:${LINE}!important}`;
 
 const restyle = (el: Element | null | undefined, style: string) => { if (el) el.setAttribute('style', style); };
+/** Textes : on complète leur style sans l'écraser, pour garder la police du logigramme de l'application */
+const retext = (el: Element, style: string) => el.setAttribute('style', `${el.getAttribute('style') || ''};${style}`);
 
 /** Habillage pour les documents : traits sombres et fins, tâches sans icône, début et fin distincts, en-têtes de
  *  couloirs pétrole, libellés d'événement sous leur cercle. Le contenu (étapes, liens, libellés) ne change pas. */
@@ -83,12 +85,12 @@ function polishForDocument(registry: Registry): void {
             const external = el.id.startsWith('Lane_ext_');
             const rects = v.querySelectorAll(':scope > rect');
             rects.forEach((r, i) => restyle(r, i === 0 ? `fill:${external ? '#64748B' : '#0B6E80'};fill-opacity:1;stroke:none` : `fill:none;stroke:${FRAME};stroke-width:1px`));
-            v.querySelectorAll('text, tspan').forEach(n => restyle(n, 'fill:#ffffff;font-weight:600;font-size:12px'));
+            v.querySelectorAll('text, tspan').forEach(n => retext(n, 'fill:#ffffff;font-weight:600;font-size:12px'));
         } else if (t === 'bpmn:UserTask' || t === 'bpmn:Task' || t === 'bpmn:ManualTask' || t === 'bpmn:SendTask' || t === 'bpmn:ReceiveTask') {
             const external = el.parent?.id?.startsWith('Lane_ext_');
             restyle(v.querySelector(':scope > rect'), `fill:${external ? '#F3F5F7' : '#ffffff'};stroke:${INK};stroke-width:1.3px`);
             v.querySelectorAll(':scope > path').forEach(n => n.remove()); // icône de type de tâche
-            v.querySelectorAll('text').forEach(n => restyle(n, `fill:${INK};font-size:12px`));
+            v.querySelectorAll('text').forEach(n => retext(n, `fill:${INK};font-size:12px`));
         } else if (t === 'bpmn:StartEvent') {
             restyle(v.querySelector('circle'), `fill:#ffffff;stroke:#0B6E80;stroke-width:2.5px`);
         } else if (t === 'bpmn:EndEvent') {
@@ -99,7 +101,7 @@ function polishForDocument(registry: Registry): void {
         } else if (t === 'bpmn:SequenceFlow') {
             v.querySelectorAll('path').forEach(n => { const s = n.getAttribute('style') || ''; restyle(n, s.replace(/stroke:[^;]+/, `stroke:${LINE}`).replace(/stroke-width:[^;]+/, 'stroke-width:1.3px')); });
         } else if (t === 'label') {
-            v.querySelectorAll('text').forEach(n => restyle(n, `fill:${INK};font-size:11px`));
+            v.querySelectorAll('text').forEach(n => retext(n, `fill:${INK};font-size:11px`));
             const target = el.labelTarget;
             // libellé d'événement (Début, Fin) : à droite du cercle, hors du trait vertical qui le traverse
             if (target && target.type.endsWith('Event')) {

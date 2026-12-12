@@ -79,7 +79,7 @@ class NoModelNameLeakTest(unittest.TestCase):
         """Aucun identifiant de modèle en dur dans le code du backend, hors config.py."""
         pattern = re.compile(r"""["'](gemini|gemma|imagen)-\d""")
         offenders = []
-        skip_dirs = {".venv", "tests", "__pycache__", "test-proc", "sfd"}
+        skip_dirs = {".venv", "venv", "tests", "__pycache__", "test-proc", "sfd"}
         for path in ROOT.rglob("*.py"):
             if skip_dirs & set(path.relative_to(ROOT).parts) or path.name == "config.py":
                 continue
