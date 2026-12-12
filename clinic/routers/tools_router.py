@@ -15,7 +15,7 @@ import os
 import uuid
 from typing import List, Optional
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from google.genai import types as genai_types
 from pydantic import BaseModel
 
@@ -42,6 +42,8 @@ class ToolCreate(BaseModel):
 
 
 class ToolUpdate(BaseModel):
+    # Renommer : le nouveau nom est réécrit dans toutes les procédures (manager/tool_references.py)
+    name: Optional[str] = None
     color: Optional[str] = None
     # Charte graphique de l'applicatif (CSS), appliquée à la page HTML de chacun de ses écrans
     design_css: Optional[str] = None
@@ -107,17 +109,16 @@ def search_tools(q: str = "", limit: int = 20):
 
 @router.post("")
 def create_tool(body: ToolCreate):
-    name = body.name.strip()
+    name = " ".join(body.name.split())
     if not name:
         raise HTTPException(400, "Le nom de l'outil est requis")
     db = get_supabase()
 
-    existing = db.table("tools").select("id, name, color").ilike("name", name).execute()
-    if existing.data:
-        # Chercher-ou-créer : un nom déjà présent renvoie l'outil existant plutôt que
-        # d'échouer sur la contrainte unique — le picker frontend n'a pas à distinguer
-        # les deux cas.
-        return {"success": True, "tool": existing.data[0], "created": False}
+    # Chercher-ou-créer : un nom déjà présent (aux majuscules et espaces près) renvoie
+    # l'outil existant — « sharepoint  » ne crée pas un doublon de « SharePoint ».
+    existing = _same_name_tool(db, name, except_id="")
+    if existing:
+        return {"success": True, "tool": _tool_or_404(db, existing["id"]), "created": False}
 
     result = db.table("tools").insert({"name": name, "color": body.color}).execute()
     return {"success": True, "tool": result.data[0], "created": True}
@@ -153,16 +154,134 @@ def get_tool(tool_id: str):
     }
 
 
+def _require_steward(request: Request):
+    """Renommer, fusionner ou supprimer un applicatif touche toutes les procédures : pilotage seulement."""
+    from manager.access_control import require_role
+    return require_role("admin", "pilote")(request)
+
+
+def _tool_or_404(db, tool_id: str) -> dict:
+    res = db.table("tools").select("id, name, color").eq("id", tool_id).execute()
+    if not res.data:
+        raise HTTPException(404, "Applicatif introuvable")
+    return res.data[0]
+
+
+def _same_name_tool(db, name: str, except_id: str) -> Optional[dict]:
+    from manager.tool_references import norm
+    for t in db.table("tools").select("id, name").execute().data or []:
+        if t["id"] != except_id and norm(t["name"]) == norm(name):
+            return t
+    return None
+
+
 @router.put("/{tool_id}")
-def update_tool(tool_id: str, body: ToolUpdate):
+def update_tool(tool_id: str, body: ToolUpdate, request: Request):
     updates = {k: v for k, v in body.model_dump().items() if v is not None}
     if not updates:
         return {"success": True}
     db = get_supabase()
+    renamed = 0
+    if "name" in updates:
+        from manager.tool_references import rename_everywhere
+        new = " ".join(updates["name"].split())
+        if not new:
+            raise HTTPException(400, "Le nom de l'applicatif est requis")
+        current = _tool_or_404(db, tool_id)
+        if new == current["name"]:
+            updates.pop("name")
+        else:
+            access = _require_steward(request)
+            other = _same_name_tool(db, new, tool_id)
+            if other:
+                raise HTTPException(409, f"Un applicatif « {other['name']} » existe déjà : fusionnez les deux plutôt que de renommer.")
+            updates["name"] = new
+            renamed = rename_everywhere(db, [current["name"]], new)
+            from manager.access_control import audit, current_org
+            audit("applicatif.renomme", access.user, current_org(request), "tool", tool_id,
+                  {"avant": current["name"], "apres": new, "procedures": renamed})
+        if not updates:
+            return {"success": True, "tool": current, "procedures_updated": 0}
     result = db.table("tools").update(updates).eq("id", tool_id).execute()
     if not result.data:
         raise HTTPException(404, "Outil introuvable")
-    return {"success": True, "tool": result.data[0]}
+    return {"success": True, "tool": result.data[0], "procedures_updated": renamed}
+
+
+def _tool_usages(name: str) -> List[dict]:
+    """Procédures (AS IS et TO BE, dernière version) dont des étapes utilisent l'applicatif."""
+    from routers.orchestration_router import _get_latest_workflows
+    from manager.tool_references import steps_using
+    out = []
+    for wf in _get_latest_workflows():
+        for w in (wf, wf.get("_tobe")):
+            if not w:
+                continue
+            steps = steps_using(w.get("workflow_json"), name)
+            if steps:
+                out.append({"workflow_id": w["id"], "procedure_title": w.get("title") or "",
+                            "tobe": w is not wf, "steps": steps})
+    return out
+
+
+@router.get("/{tool_id}/usages")
+def get_tool_usages(tool_id: str):
+    """Les procédures et les étapes qui utilisent l'applicatif (avant de le supprimer ou de le fusionner)."""
+    db = get_supabase()
+    tool = _tool_or_404(db, tool_id)
+    return {"success": True, "usages": _tool_usages(tool["name"])}
+
+
+class ToolMerge(BaseModel):
+    into_id: str
+
+
+_TOOL_CHILDREN = ("tool_screens", "tool_codes", "tool_business_rules", "tool_data_entities")
+
+
+@router.post("/{tool_id}/merge")
+def merge_tool(tool_id: str, body: ToolMerge, request: Request):
+    """Fusionner un doublon dans un autre applicatif : ses écrans, codes, règles et données passent à
+    l'applicatif gardé (les écrans choisis sur les étapes restent valables), son nom est remplacé dans
+    toutes les procédures, puis il est supprimé du référentiel."""
+    access = _require_steward(request)
+    if body.into_id == tool_id:
+        raise HTTPException(400, "Choisissez un autre applicatif que lui-même")
+    db = get_supabase()
+    source, target = _tool_or_404(db, tool_id), _tool_or_404(db, body.into_id)
+    from manager.tool_references import rename_everywhere
+    moved = {}
+    for table in _TOOL_CHILDREN:
+        res = db.table(table).update({"tool_id": target["id"]}).eq("tool_id", source["id"]).execute()
+        moved[table] = len(res.data or [])
+    renamed = rename_everywhere(db, [source["name"]], target["name"])
+    db.table("tools").delete().eq("id", source["id"]).execute()
+    from manager.access_control import audit, current_org
+    audit("applicatif.fusionne", access.user, current_org(request), "tool", target["id"],
+          {"supprime": source["name"], "garde": target["name"], "procedures": renamed, **moved})
+    return {"success": True, "tool": target, "procedures_updated": renamed, "moved": moved}
+
+
+@router.delete("/{tool_id}")
+def delete_tool(tool_id: str, request: Request):
+    """Supprimer un applicatif qui n'est plus utilisé par aucune procédure (sinon : le fusionner)."""
+    access = _require_steward(request)
+    db = get_supabase()
+    tool = _tool_or_404(db, tool_id)
+    usages = _tool_usages(tool["name"])
+    if usages:
+        names = ", ".join(f"« {u['procedure_title']} »" for u in usages[:3]) + (" …" if len(usages) > 3 else "")
+        raise HTTPException(409, f"« {tool['name']} » est utilisé par {len(usages)} procédure(s) ({names}). "
+                                 f"Changez l'applicatif de ces étapes, ou fusionnez-le avec un autre.")
+    screen_ids = [r["id"] for r in db.table("tool_screens").select("id").eq("tool_id", tool_id).execute().data or []]
+    if screen_ids:
+        db.table("tool_screen_fields").delete().in_("screen_id", screen_ids).execute()
+    for table in _TOOL_CHILDREN:
+        db.table(table).delete().eq("tool_id", tool_id).execute()
+    db.table("tools").delete().eq("id", tool_id).execute()
+    from manager.access_control import audit, current_org
+    audit("applicatif.supprime", access.user, current_org(request), "tool", tool_id, {"nom": tool["name"]})
+    return {"success": True}
 
 
 @router.get("/{tool_id}/screen-usages")

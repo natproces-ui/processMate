@@ -13,11 +13,15 @@ import GrapheApplicatifs from '@/components/orchestration/GrapheApplicatifs';
 import GrapheLiaisons from '@/components/orchestration/GrapheLiaisons';
 import ToolDetailPanel from '@/components/orchestration/ToolDetailPanel';
 import { editorHref } from '@/lib/procedureViews';
+import { toolsApi, normToolName, type Tool } from '@/lib/toolsApi';
+import { useToolRenamed } from '@/lib/toolRename';
 
 // ─── Types ────────────────────────────────────────────────────
 
 interface ToolUsage {
     outil: string;
+    /** couleur de l'applicatif au référentiel */
+    color: string | null;
     procedures: {
         id: string;
         nom: string;
@@ -45,7 +49,11 @@ const TOOL_COLORS: Record<string, { bg: string; text: string; dot: string }> = {
     'default': { bg: 'bg-gray-100', text: 'text-gray-700', dot: '#6b7280' },
 };
 
-function getToolColor(outil: string) {
+/** La couleur choisie au référentiel quand il y en a une ; sinon une couleur devinée d'après le nom. */
+function getToolColor(outil: string, refColor?: string | null): { bg: string; text: string; dot: string; style?: React.CSSProperties } {
+    if (refColor && /^#[0-9a-f]{6}$/i.test(refColor)) {
+        return { bg: '', text: 'text-gray-800', dot: refColor, style: { backgroundColor: `${refColor}26`, boxShadow: `inset 3px 0 0 ${refColor}` } };
+    }
     for (const [key, val] of Object.entries(TOOL_COLORS)) {
         if (key !== 'default' && outil.toLowerCase().includes(key.toLowerCase())) return val;
     }
@@ -54,29 +62,42 @@ function getToolColor(outil: string) {
 
 // ─── Extraction des outils depuis workflow_json ───────────────
 
-function extractToolUsages(procedures: Procedure[]): ToolUsage[] {
+/** Les étapes sont regroupées par applicatif aux majuscules et espaces près (« Share  point » = « share point »),
+ *  sous le nom du référentiel quand il le connaît. */
+function extractToolUsages(procedures: Procedure[], referential: Tool[] = []): ToolUsage[] {
     const toolMap = new Map<string, ToolUsage>();
+    const refByKey = new Map(referential.map(t => [normToolName(t.name), t]));
 
     for (const proc of procedures) {
         const workflow: any[] = (proc as any).workflow_json || [];
         if (!workflow.length) continue;
 
         for (const step of workflow) {
-            const outil = (step.outil || '').trim();
-            if (!outil) continue;
+            const value = (step.outil || '').trim();
+            if (!value) continue;
+            // plusieurs applicatifs sur l'étape (« DOCFLOW, E-trade ») : l'étape compte pour chacun ;
+            // un nom du référentiel qui contient « / » (« Outil gel des avoirs / PPE ») reste entier
+            const names = refByKey.has(normToolName(value)) ? [value]
+                : value.split(/\s*[,;/]\s*|\s+\+\s+/).map((s: string) => s.trim()).filter(Boolean);
+            for (const raw of names) {
+                const key = normToolName(raw);
 
-            if (!toolMap.has(outil)) {
-                toolMap.set(outil, { outil, procedures: [], totalEtapes: 0, score: 0 });
-            }
-            const tu = toolMap.get(outil)!;
+                if (!toolMap.has(key)) {
+                    const ref = refByKey.get(key);
+                    toolMap.set(key, { outil: ref?.name ?? raw, color: ref?.color ?? null, procedures: [], totalEtapes: 0, score: 0 });
+                }
+                const tu = toolMap.get(key)!;
 
-            let procEntry = tu.procedures.find(p => p.id === proc.id);
-            if (!procEntry) {
-                procEntry = { id: proc.id, nom: proc.nom, category: proc.category, status: proc.status, etapes: [] };
-                tu.procedures.push(procEntry);
+                let procEntry = tu.procedures.find(p => p.id === proc.id);
+                if (!procEntry) {
+                    procEntry = { id: proc.id, nom: proc.nom, category: proc.category, status: proc.status, etapes: [] };
+                    tu.procedures.push(procEntry);
+                }
+                if (!procEntry.etapes.some(e => e.id === step.id)) {
+                    procEntry.etapes.push({ id: step.id, nom: step.étape || step.etape || '', acteur: step.acteur || '' });
+                    tu.totalEtapes++;
+                }
             }
-            procEntry.etapes.push({ id: step.id, nom: step.étape || step.etape || '', acteur: step.acteur || '' });
-            tu.totalEtapes++;
         }
     }
 
@@ -146,7 +167,7 @@ function MatriceView({ toolUsages, procedures, onSelectTool }: {
                     </thead>
                     <tbody className="divide-y divide-gray-100">
                         {filteredTools.map(tu => {
-                            const color = getToolColor(tu.outil);
+                            const color = getToolColor(tu.outil, tu.color);
                             const maxScore = toolUsages[0]?.score || 1;
                             const pct = Math.round((tu.score / maxScore) * 100);
                             return (
@@ -156,7 +177,7 @@ function MatriceView({ toolUsages, procedures, onSelectTool }: {
                                 >
                                     <td className="sticky left-0 z-10 bg-white px-4 py-3">
                                         <div className="flex items-center gap-2">
-                                            <span className={`inline-flex items-center px-2 py-0.5 rounded-md text-xs font-semibold ${color.bg} ${color.text}`}>
+                                            <span className={`inline-flex items-center px-2 py-0.5 rounded-md text-xs font-semibold ${color.bg} ${color.text}`} style={color.style}>
                                                 {tu.outil}
                                             </span>
                                         </div>
@@ -246,7 +267,7 @@ function DetailView({ toolUsages, selectedOutil, onSelectTool, onClearTool, onOp
                 </div>
                 <div className="overflow-y-auto flex-1">
                     {filteredTools.map(tu => {
-                        const color = getToolColor(tu.outil);
+                        const color = getToolColor(tu.outil, tu.color);
                         const isSelected = selectedOutil === tu.outil;
                         const maxScore = toolUsages[0]?.score || 1;
                         const pct = Math.round((tu.score / maxScore) * 100);
@@ -258,7 +279,7 @@ function DetailView({ toolUsages, selectedOutil, onSelectTool, onClearTool, onOp
                                 className={`w-full text-left px-4 py-3 border-b border-gray-50 transition-colors ${isSelected ? 'bg-blue-50 border-l-4 border-l-blue-500' : 'hover:bg-gray-50'}`}
                             >
                                 <div className="flex items-center justify-between mb-1.5">
-                                    <span className={`text-xs font-bold px-2 py-0.5 rounded ${color.bg} ${color.text}`}>
+                                    <span className={`text-xs font-bold px-2 py-0.5 rounded ${color.bg} ${color.text}`} style={color.style}>
                                         {tu.outil}
                                     </span>
                                     <span className="text-xs text-gray-400 font-bold">#{toolUsages.indexOf(tu) + 1}</span>
@@ -293,7 +314,7 @@ function DetailView({ toolUsages, selectedOutil, onSelectTool, onClearTool, onOp
                             <div className="flex items-start justify-between">
                                 <div>
                                     <div className="flex items-center gap-3 mb-2">
-                                        <span className={`text-sm font-bold px-3 py-1 rounded-lg ${getToolColor(selected.outil).bg} ${getToolColor(selected.outil).text}`}>
+                                        <span className={`text-sm font-bold px-3 py-1 rounded-lg ${getToolColor(selected.outil, selected.color).bg} ${getToolColor(selected.outil, selected.color).text}`} style={getToolColor(selected.outil, selected.color).style}>
                                             {selected.outil}
                                         </span>
                                         <span className="text-xs text-gray-400">Rang #{toolUsages.indexOf(selected) + 1} par criticité</span>
@@ -394,9 +415,19 @@ export default function ApplicatifsPanel() {
     const [view, setView] = useState<View>('matrice');
     const [selectedOutil, setSelectedOutil] = useState<string | null>(null);
 
-    useEffect(() => { fetchProcedures(); }, []);
+    // Le référentiel donne le nom de référence et la couleur ; indisponible, on garde les noms des étapes
+    const [referential, setReferential] = useState<Tool[]>([]);
+    const loadReferential = () => toolsApi.search('', 500).then(r => setReferential(r.tools)).catch(() => {});
 
-    const toolUsages = useMemo(() => extractToolUsages(procedures), [procedures]);
+    useEffect(() => { fetchProcedures(); void loadReferential(); }, []);
+
+    // Renommé ou fusionné depuis la fiche : les procédures ont changé côté serveur
+    useToolRenamed(r => {
+        void fetchProcedures(true); void loadReferential();
+        setSelectedOutil(s => (s && r.olds.some(o => normToolName(o) === normToolName(s)) ? r.name : s));
+    });
+
+    const toolUsages = useMemo(() => extractToolUsages(procedures, referential), [procedures, referential]);
 
     const handleSelectTool = (outil: string) => {
         setSelectedOutil(outil);

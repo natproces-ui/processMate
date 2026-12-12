@@ -9,7 +9,7 @@
 
 import { useEffect, useState } from 'react';
 import { Loader2 } from 'lucide-react';
-import { toolsApi, type ToolScreen, type ToolDetail } from '@/lib/toolsApi';
+import { toolsApi, normToolName, type ToolScreen, type ToolDetail } from '@/lib/toolsApi';
 
 // Plusieurs étapes partagent souvent le même outil : une seule requête par outil,
 // gardée peu de temps pour voir les écrans ajoutés entre-temps dans la fiche outil.
@@ -18,13 +18,12 @@ const cache = new Map<string, { at: number; promise: Promise<ToolDetail | null> 
 
 /** Fiche d'un applicatif par son nom (charte + écrans), null s'il n'est pas au référentiel. */
 export function loadToolDetail(toolName: string): Promise<ToolDetail | null> {
-    const key = toolName.trim().toLowerCase();
+    const key = normToolName(toolName);
     const hit = cache.get(key);
     if (hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.promise;
     // Recherche seule, jamais createOrGet : afficher une étape ne doit pas créer
     // l'applicatif dans le référentiel. Absent du référentiel = aucun écran.
-    const promise = toolsApi.search(toolName)
-        .then(res => res.tools.find(t => t.name.trim().toLowerCase() === key))
+    const promise = toolsApi.findByName(toolName)
         .then(tool => tool ? toolsApi.getDetail(tool.id) : null);
     promise.catch(() => cache.delete(key));
     cache.set(key, { at: Date.now(), promise });

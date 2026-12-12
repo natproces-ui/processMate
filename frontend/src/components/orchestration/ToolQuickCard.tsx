@@ -33,15 +33,18 @@ export default function ToolQuickCard({ toolName, anchor, onClose, onManage }: P
     const [detail, setDetail] = useState<ToolDetail | null>(null);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
+    const [missing, setMissing] = useState(false);
 
     useEffect(() => {
         let cancelled = false;
-        setLoading(true); setError(null); setDetail(null);
+        setLoading(true); setError(null); setDetail(null); setMissing(false);
         (async () => {
             try {
-                const res = await toolsApi.createOrGet(toolName);
+                // Consulter ne crée rien : absent du référentiel, la carte le dit
+                const tool = await toolsApi.findByName(toolName);
                 if (cancelled) return;
-                const d = await toolsApi.getDetail(res.tool.id);
+                if (!tool) { setMissing(true); return; }
+                const d = await toolsApi.getDetail(tool.id);
                 if (!cancelled) setDetail(d);
             } catch (e) {
                 if (!cancelled) setError(e instanceof Error ? e.message : 'Erreur de chargement');
@@ -92,6 +95,8 @@ export default function ToolQuickCard({ toolName, anchor, onClose, onManage }: P
                         </div>
                     ) : error ? (
                         <p className="text-xs text-red-600">{error}</p>
+                    ) : missing ? (
+                        <p className="text-xs text-gray-500">Pas encore au référentiel d&apos;applicatifs. La fiche permet de l&apos;y ajouter.</p>
                     ) : (
                         <>
                             <div className="flex items-center gap-3 text-xs text-gray-600 flex-wrap">

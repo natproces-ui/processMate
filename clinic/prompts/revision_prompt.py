@@ -130,7 +130,7 @@ JSON PUR sans markdown, sans ```json.
 """
 
 
-def get_revision_prompt(workflow: list, instruction: str, regles_gestion: str = "") -> str:
+def get_revision_prompt(workflow: list, instruction: str, regles_gestion: str = "", applicatifs: str = "") -> str:
     """
     Construit le prompt complet pour la révision.
     """
@@ -138,6 +138,9 @@ def get_revision_prompt(workflow: list, instruction: str, regles_gestion: str = 
     workflow_json = json.dumps(workflow, ensure_ascii=False, indent=2)
     if regles_gestion.strip():
         workflow_json += "\n\nRÈGLES DE GESTION ACTUELLES (fiche) :\n" + regles_gestion.strip()
+    if applicatifs.strip():
+        # Sans la liste, le modèle invente une variante du nom de l'applicatif
+        workflow_json += "\n\nRÉFÉRENTIEL D'APPLICATIFS :\n" + applicatifs.strip()
 
     return f"""{REVISION_SYSTEM_PROMPT}
 

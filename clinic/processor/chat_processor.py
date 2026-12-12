@@ -35,6 +35,7 @@ from processor.multi_doc_processor import (
     _classify_images,
     _classify_pdfs,
     _detect_global_mode,
+    _referential_section,
 )
 from prompts.extract_prompt import get_extraction_prompt
 from prompts.logic_document import get_logic_document
@@ -308,7 +309,7 @@ class ChatProcessor:
             for row in current_workflow
         ]
         regles = str((current_procedure_metadata or {}).get("regles_gestion") or "")
-        prompt = get_revision_prompt(workflow_for_prompt, message, regles)
+        prompt = get_revision_prompt(workflow_for_prompt, message, regles, _referential_section())
 
         text = None
         if turn_progress.active():

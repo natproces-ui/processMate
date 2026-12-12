@@ -22,6 +22,7 @@ import ReferentialPicker from '@/components/processmate/ReferentialPicker';
 import { PaneHandle, usePaneWidth } from '@/components/shared/PaneSplit';
 import { chatHref, readViewParam, type ViewParam } from '@/lib/procedureViews';
 import { useLeaveGuard } from '@/lib/useLeaveGuard';
+import { useToolRenamed, renameToolInRows, renameToolInEnrichments, renameToolInXml } from '@/lib/toolRename';
 import { useAuth } from '@/context/AuthContext';
 import ChatInterface from '@/components/ChatInterface';
 import SaveToBiblioModal from '@/components/SaveToBiblioModal';
@@ -335,8 +336,23 @@ export default function ProcedureEditor({ procedure, hideHeader, onOpenProcedure
     useEffect(() => () => onDirtyChangeRef.current?.(false), []);
     useLeaveGuard(dirty, `Les modifications de « ${title} » ne sont pas enregistrées. Les abandonner ?`);
 
+    // Applicatif renommé ou fusionné dans le référentiel : le serveur a déjà réécrit la procédure, la copie
+    // ouverte et ce qu'on sait du référentiel suivent (sans quoi Enregistrer remettrait l'ancien nom).
+    useToolRenamed(r => {
+        const apply = (d: Table1Row[], e: Map<string, TaskEnrichment>) => [renameToolInRows(d, r), renameToolInEnrichments(e, r)] as const;
+        setData(d => renameToolInRows(d, r));
+        setEnrichments(e => renameToolInEnrichments(e, r));
+        setBpmnXml(x => renameToolInXml(x, r));
+        xmlRowsRef.current = renameToolInRows(xmlRowsRef.current, r);
+        const s = savedContentRef.current;
+        const [sd, se] = apply(s.data, s.enr);
+        const sx = renameToolInXml(s.xml, r);
+        savedContentRef.current = { ...s, data: sd, enr: se, xml: sx };
+        savedKeyRef.current = contentKey(contentOf(sd, se, s.meta, sx));
+    });
+
     /** après un enregistrement au référentiel : la conversation et l'espace de travail le savent */
-    const afterSave = (d: Table1Row[], e: Map<string, TaskEnrichment>, m: ExtendedMeta, xml: string | null) => {
+    const afterSave =(d: Table1Row[], e: Map<string, TaskEnrichment>, m: ExtendedMeta, xml: string | null) => {
         const saved = contentOf(d, e, m, xml);
         savedKeyRef.current = contentKey(saved);
         savedContentRef.current = { data: d, enr: new Map(e), meta: m, xml };

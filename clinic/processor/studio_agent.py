@@ -307,8 +307,10 @@ async def run_agent(ctx: AgentContext, is_disconnected: Callable[[], Any],
     if generate is None:
         from manager.model_manager import generate_content as generate
 
+    from processor.multi_doc_processor import _referential_section
+    referential = _referential_section()  # noms exacts des applicatifs, sinon le modèle en invente des variantes
     config = types.GenerateContentConfig(
-        system_instruction=SYSTEM, temperature=0.2, max_output_tokens=max_output_tokens(),
+        system_instruction=SYSTEM + ("\n" + referential if referential else ""), temperature=0.2, max_output_tokens=max_output_tokens(),
         tools=[types.Tool(function_declarations=[types.FunctionDeclaration(**d) for d in TOOL_DECLARATIONS])],
         automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
     )

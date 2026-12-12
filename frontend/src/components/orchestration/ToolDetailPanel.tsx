@@ -11,15 +11,17 @@
 import { useEffect, useState } from 'react';
 import {
     X, Plus, Trash2, Sparkles, Loader2, Upload, Monitor,
-    AlertCircle, Check, Hash, ClipboardList, Database,
+    AlertCircle, Check, Hash, ClipboardList, Database, Pencil, GitMerge,
 } from 'lucide-react';
 import {
     toolsApi, type ToolDetail, type ToolScreen, type ToolCode,
     type ToolFieldType, type ToolCodeType, type ExtractedField,
     type ToolRuleType, type ToolDataNature,
-    type ToolBusinessRule, type ToolDataEntity, type ScreenUsage,
+    type ToolBusinessRule, type ToolDataEntity, type ScreenUsage, type Tool, type ToolUsage,
 } from '@/lib/toolsApi';
 import ReportToolIssueButton from '@/components/shared/ReportToolIssueButton';
+import { useAuth } from '@/context/AuthContext';
+import { announceToolRenamed } from '@/lib/toolRename';
 
 interface ToolDetailPanelProps {
     toolName: string;
@@ -46,10 +48,18 @@ const DATA_NATURES: { value: ToolDataNature; label: string }[] = [
 ];
 
 export default function ToolDetailPanel({ toolName, onClose }: ToolDetailPanelProps) {
+    const { access } = useAuth();
+    const editable = !access?.read_only;
+    /** renommer, fusionner, supprimer : touche toutes les procédures, réservé au pilotage (admin, pilote) */
+    const steward = !!access?.can_manage_campaigns;
     const [toolId, setToolId] = useState<string | null>(null);
     const [detail, setDetail] = useState<ToolDetail | null>(null);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
+    /** le nom n'est pas au référentiel : on le dit, sans le créer en ouvrant la fiche */
+    const [missing, setMissing] = useState(false);
+    const [adding, setAdding] = useState(false);
+    const name = detail?.tool.name ?? toolName;
 
     const load = async (id: string) => {
         setLoading(true);
@@ -68,13 +78,12 @@ export default function ToolDetailPanel({ toolName, onClose }: ToolDetailPanelPr
         let cancelled = false;
         (async () => {
             try {
-                // Résout le nom vers l'entrée du référentiel — createOrGet plutôt que
-                // search seul : si l'outil a été tapé avant l'existence du référentiel
-                // (données historiques), on le fait exister plutôt que d'échouer.
-                const res = await toolsApi.createOrGet(toolName);
+                // Consulter ne crée rien : un nom absent du référentiel (saisi avant lui, ou variante) est signalé
+                const tool = await toolsApi.findByName(toolName);
                 if (cancelled) return;
-                setToolId(res.tool.id);
-                await load(res.tool.id);
+                if (!tool) { setMissing(true); setLoading(false); return; }
+                setToolId(tool.id);
+                await load(tool.id);
             } catch (e: any) {
                 if (!cancelled) { setError(e.message || 'Référentiel indisponible'); setLoading(false); }
             }
@@ -83,21 +92,40 @@ export default function ToolDetailPanel({ toolName, onClose }: ToolDetailPanelPr
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [toolName]);
 
+    const addToReferential = async () => {
+        setAdding(true);
+        try {
+            const res = await toolsApi.createOrGet(toolName);
+            setMissing(false); setToolId(res.tool.id);
+            await load(res.tool.id);
+        } catch (e: any) {
+            setError(e.message || 'Ajout impossible');
+        } finally {
+            setAdding(false);
+        }
+    };
+
     return (
         <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
             <div className="bg-white w-full max-w-3xl max-h-[90vh] rounded-xl shadow-xl overflow-hidden flex flex-col">
                 <div className="px-5 py-4 border-b border-gray-200 flex items-center justify-between shrink-0">
-                    <div>
+                    <div className="min-w-0">
                         <p className="text-[11px] font-bold uppercase tracking-wider text-gray-400">Fiche applicatif</p>
-                        <h3 className="font-bold text-gray-900 text-lg">{toolName}</h3>
+                        <h3 className="font-bold text-gray-900 text-lg truncate">{name}</h3>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
-                        <ReportToolIssueButton toolName={toolName} />
-                        <button type="button" onClick={onClose} className="p-1.5 hover:bg-gray-100 rounded-lg">
+                        <ReportToolIssueButton toolName={name} />
+                        <button type="button" onClick={onClose} className="p-1.5 hover:bg-gray-100 rounded-lg" title="Fermer">
                             <X className="w-4 h-4 text-gray-500" />
                         </button>
                     </div>
                 </div>
+
+                {steward && detail && toolId && (
+                    <ToolStewardBar tool={detail.tool}
+                        onRenamed={async tool => { await load(tool.id); }}
+                        onGone={onClose} />
+                )}
 
                 <div className="flex-1 overflow-y-auto p-5 space-y-6">
                     {loading && (
@@ -108,6 +136,19 @@ export default function ToolDetailPanel({ toolName, onClose }: ToolDetailPanelPr
                     {error && (
                         <div className="bg-red-50 border border-red-200 rounded-lg p-3 flex items-center gap-2 text-sm text-red-700">
                             <AlertCircle className="w-4 h-4 shrink-0" />{error}
+                        </div>
+                    )}
+                    {missing && (
+                        <div className="border border-gray-200 rounded-lg p-4 text-sm text-gray-600 space-y-3">
+                            <p>« {toolName} » n&apos;est pas au référentiel d&apos;applicatifs. Une étape le cite, mais il n&apos;a ni écrans, ni codes, ni règles.</p>
+                            <p className="text-xs text-gray-500">Si c&apos;est une autre écriture d&apos;un applicatif déjà connu, choisissez plutôt celui-ci sur l&apos;étape.</p>
+                            {editable && (
+                                <button type="button" onClick={addToReferential} disabled={adding}
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#0B6E80] hover:bg-[#095a69] rounded-lg disabled:opacity-50">
+                                    {adding ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />}
+                                    L&apos;ajouter au référentiel
+                                </button>
+                            )}
                         </div>
                     )}
 
@@ -121,6 +162,147 @@ export default function ToolDetailPanel({ toolName, onClose }: ToolDetailPanelPr
                     )}
                 </div>
             </div>
+        </div>
+    );
+}
+
+// ─── Gérer le référentiel : renommer, fusionner, supprimer ──────
+// Le nom est réécrit dans toutes les procédures côté serveur ; les éditeurs ouverts sont prévenus.
+
+type StewardMode = null | 'rename' | 'merge' | 'delete';
+
+function ToolStewardBar({ tool, onRenamed, onGone }: {
+    tool: Tool; onRenamed: (tool: Tool) => void | Promise<void>; onGone: () => void;
+}) {
+    const [mode, setMode] = useState<StewardMode>(null);
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState<string | null>(null);
+    const [notice, setNotice] = useState<string | null>(null);
+    const [newName, setNewName] = useState(tool.name);
+    const [others, setOthers] = useState<Tool[] | null>(null);
+    const [intoId, setIntoId] = useState('');
+    const [usages, setUsages] = useState<ToolUsage[] | null>(null);
+
+    const open = (m: StewardMode) => {
+        setMode(m); setError(null); setNotice(null);
+        if (m === 'rename') setNewName(tool.name);
+        if (m === 'merge' && !others) {
+            toolsApi.search('', 500)
+                .then(r => setOthers(r.tools.filter(t => t.id !== tool.id)))
+                .catch(e => setError(e.message || 'Référentiel indisponible'));
+        }
+        if (m === 'delete') {
+            setUsages(null);
+            toolsApi.usages(tool.id).then(r => setUsages(r.usages)).catch(e => setError(e.message || 'Usages indisponibles'));
+        }
+    };
+    const procs = (n: number) => `${n} procédure${n > 1 ? 's' : ''}`;
+
+    const run = async (fn: () => Promise<void>) => {
+        setBusy(true); setError(null);
+        try { await fn(); } catch (e: any) { setError(e.message || 'Opération impossible'); } finally { setBusy(false); }
+    };
+    const rename = () => run(async () => {
+        const res = await toolsApi.rename(tool.id, newName);
+        announceToolRenamed({ olds: [tool.name], name: res.tool.name });
+        setMode(null);
+        setNotice(res.procedures_updated ? `Renommé, et mis à jour dans ${procs(res.procedures_updated)}.` : 'Renommé.');
+        await onRenamed(res.tool);
+    });
+    const merge = () => run(async () => {
+        const res = await toolsApi.merge(tool.id, intoId);
+        announceToolRenamed({ olds: [tool.name], name: res.tool.name });
+        onGone();
+    });
+    const remove = () => run(async () => {
+        await toolsApi.remove(tool.id);
+        onGone();
+    });
+
+    const tab = (m: Exclude<StewardMode, null>, label: string, Icon: typeof Pencil) => (
+        <button type="button" onClick={() => open(mode === m ? null : m)}
+            className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium ${mode === m ? 'bg-[#0B6E80]/10 text-[#0B6E80]' : 'text-gray-500 hover:text-gray-800 hover:bg-gray-100'}`}>
+            <Icon className="w-3.5 h-3.5" />{label}
+        </button>
+    );
+    const into = others?.find(t => t.id === intoId);
+
+    return (
+        <div className="px-5 py-2 border-b border-gray-100 bg-gray-50/60 shrink-0 space-y-2">
+            <div className="flex items-center gap-1">
+                <span className="text-[11px] text-gray-400 mr-1">Référentiel</span>
+                {tab('rename', 'Renommer', Pencil)}
+                {tab('merge', 'Fusionner avec…', GitMerge)}
+                {tab('delete', 'Supprimer', Trash2)}
+                {notice && <span className="ml-auto text-xs text-[#0B6E80] flex items-center gap-1"><Check className="w-3.5 h-3.5" />{notice}</span>}
+            </div>
+
+            {mode === 'rename' && (
+                <div className="space-y-2 pb-1">
+                    <div className="flex items-center gap-2">
+                        <input value={newName} onChange={e => setNewName(e.target.value)} autoFocus aria-label="Nouveau nom"
+                            onKeyDown={e => { if (e.key === 'Enter' && newName.trim() && newName.trim() !== tool.name) void rename(); }}
+                            className="flex-1 px-2.5 py-1.5 text-sm border border-gray-200 rounded-lg" />
+                        <button type="button" onClick={rename} disabled={busy || !newName.trim() || newName.trim() === tool.name}
+                            className="px-3 py-1.5 text-xs font-semibold text-white bg-[#0B6E80] hover:bg-[#095a69] rounded-lg disabled:opacity-50">
+                            {busy ? 'Renommage…' : 'Renommer'}
+                        </button>
+                    </div>
+                    <p className="text-xs text-gray-500">Le nouveau nom remplace l&apos;ancien dans toutes les étapes et tous les logigrammes qui l&apos;utilisent.</p>
+                </div>
+            )}
+
+            {mode === 'merge' && (
+                <div className="space-y-2 pb-1">
+                    <div className="flex items-center gap-2">
+                        <select value={intoId} onChange={e => setIntoId(e.target.value)} aria-label="Applicatif à garder"
+                            className="flex-1 px-2.5 py-1.5 text-sm border border-gray-200 rounded-lg bg-white">
+                            <option value="">{others ? 'Choisir l’applicatif à garder' : 'Chargement…'}</option>
+                            {others?.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+                        </select>
+                        <button type="button" onClick={merge} disabled={busy || !intoId}
+                            className="px-3 py-1.5 text-xs font-semibold text-white bg-[#0B6E80] hover:bg-[#095a69] rounded-lg disabled:opacity-50">
+                            {busy ? 'Fusion…' : 'Fusionner'}
+                        </button>
+                    </div>
+                    <p className="text-xs text-gray-500">
+                        {into
+                            ? <>Les écrans, codes, règles et données de « {tool.name} » passent à « {into.name} ». Les étapes qui utilisent « {tool.name} » prennent le nom « {into.name} », puis « {tool.name} » quitte le référentiel.</>
+                            : <>Pour un doublon : tout ce que porte « {tool.name} » passe à l&apos;applicatif gardé, et les étapes suivent.</>}
+                    </p>
+                </div>
+            )}
+
+            {mode === 'delete' && (
+                <div className="space-y-2 pb-1 text-xs">
+                    {!usages && !error && <p className="text-gray-400 flex items-center gap-1.5"><Loader2 className="w-3.5 h-3.5 animate-spin" />Recherche des étapes qui l&apos;utilisent…</p>}
+                    {usages && usages.length > 0 && (
+                        <>
+                            <p className="text-gray-700">« {tool.name} » est utilisé par {procs(usages.length)}. Changez l&apos;applicatif de ces étapes, ou fusionnez-le avec un autre.</p>
+                            <ul className="space-y-0.5 text-gray-500 max-h-32 overflow-y-auto">
+                                {usages.map(u => (
+                                    <li key={u.workflow_id} className="truncate">
+                                        {u.procedure_title || 'Procédure sans titre'}{u.tobe ? ' (TO BE)' : ''} : {u.steps.map(s => `${s.id}. ${s.name || 'Étape sans nom'}`).join(', ')}
+                                    </li>
+                                ))}
+                            </ul>
+                        </>
+                    )}
+                    {usages && usages.length === 0 && (
+                        <div className="flex items-center gap-2">
+                            <p className="flex-1 text-gray-700">Aucune procédure ne l&apos;utilise. Ses écrans, codes, règles et données seront supprimés avec lui.</p>
+                            <button type="button" onClick={remove} disabled={busy}
+                                className="px-3 py-1.5 font-semibold text-white bg-red-600 hover:bg-red-700 rounded-lg disabled:opacity-50">
+                                {busy ? 'Suppression…' : `Supprimer « ${tool.name} »`}
+                            </button>
+                        </div>
+                    )}
+                </div>
+            )}
+
+            {error && (
+                <p className="text-xs text-red-700 flex items-center gap-1.5 pb-1"><AlertCircle className="w-3.5 h-3.5 shrink-0" />{error}</p>
+            )}
         </div>
     );
 }
@@ -271,6 +453,16 @@ function ScreenCard({ screen, usages, onReload }: {
         onReload();
     };
 
+    /** un écran choisi sur des étapes : on dit lesquelles avant de le supprimer (elles le perdraient) */
+    const deleteScreen = () => {
+        if (usages && usages.length > 0) {
+            const list = usages.slice(0, 8).map(u => `${u.procedure_title || 'Procédure sans titre'}, étape ${u.step_id}. ${u.step_name || 'sans nom'}`).join('\n');
+            const more = usages.length > 8 ? `\n(et ${usages.length - 8} autres)` : '';
+            if (!window.confirm(`« ${screen.name} » est choisi sur ${usages.length} étape${usages.length > 1 ? 's' : ''} :\n${list}${more}\n\nCes étapes le perdront. Supprimer l'écran ?`)) return;
+        }
+        void toolsApi.deleteScreen(screen.id).then(onReload);
+    };
+
     return (
         <div className="border border-gray-200 rounded-xl overflow-hidden">
             <div className="px-4 py-2.5 bg-gray-50 border-b border-gray-100 flex items-center justify-between gap-3">
@@ -278,7 +470,7 @@ function ScreenCard({ screen, usages, onReload }: {
                     <p className="text-sm font-semibold text-gray-800 truncate">{screen.name}</p>
                     {screen.description && <p className="text-xs text-gray-400 truncate">{screen.description}</p>}
                 </div>
-                <button type="button" onClick={() => toolsApi.deleteScreen(screen.id).then(onReload)}
+                <button type="button" onClick={deleteScreen}
                     className="p-1 text-gray-300 hover:text-red-500 shrink-0" title="Supprimer l'écran">
                     <Trash2 className="w-3.5 h-3.5" />
                 </button>
@@ -296,7 +488,7 @@ function ScreenCard({ screen, usages, onReload }: {
                             <ul className="space-y-0.5 text-gray-500">
                                 {usages.map(u => (
                                     <li key={`${u.workflow_id}-${u.step_id}`} className="truncate">
-                                        {u.procedure_title || 'Procédure sans titre'} → {u.step_id}. {u.step_name || 'Étape sans nom'}
+                                        {u.procedure_title || 'Procédure sans titre'}, étape {u.step_id}. {u.step_name || 'sans nom'}
                                     </li>
                                 ))}
                             </ul>

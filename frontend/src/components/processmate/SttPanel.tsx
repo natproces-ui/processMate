@@ -11,6 +11,7 @@ import { generateBPMNSimple } from '@/logic/bpmnGeneratorSimple';
 import { generateBPMNOutillage } from '@/logic/bpmnGeneratorOutillage';
 import { parseWorkflowFromModeler, type ParseResult } from '@/logic/bpmnParser';
 import ToolDetailPanel from '@/components/orchestration/ToolDetailPanel';
+import { useToolRenamed, renameToolInRows, renameToolInEnrichments, renameToolInXml } from '@/lib/toolRename';
 import ToolQuickCard from '@/components/orchestration/ToolQuickCard';
 import { ScreenHoverCard } from '@/components/orchestration/ScreenHover';
 import type { Table1Row } from '@/logic/types';
@@ -146,6 +147,12 @@ export default function SttPanel({ workflowId, onBack, currentActorId, fromClini
     const [processTitle, setProcessTitle] = useState('Nouveau processus');
     const [bpmnXml, setBpmnXml] = useState<string | null>(null);
     const [enrichments, setEnrichments] = useState<Map<string, TaskEnrichment>>(DEFAULT_ENRICHMENTS);
+    // Applicatif renommé ou fusionné dans le référentiel (fiche applicatif) : la procédure ouverte suit
+    useToolRenamed(r => {
+        setData(d => renameToolInRows(d, r));
+        setEnrichments(e => renameToolInEnrichments(e, r));
+        setBpmnXml(x => renameToolInXml(x, r));
+    });
     const [processMetadata] = useState<ProcessMetadata>(DEFAULT_PROCESS_METADATA);
     const [initialMeta, setInitialMeta] = useState<any>(undefined);
     const [error, setError] = useState<string | null>(null);

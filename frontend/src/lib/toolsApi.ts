@@ -87,6 +87,19 @@ export interface ScreenUsage {
   step_name: string;
 }
 
+/** Une procédure dont des étapes utilisent l'applicatif. */
+export interface ToolUsage {
+  workflow_id: string;
+  procedure_title: string;
+  tobe: boolean;
+  steps: { id: string; name: string }[];
+}
+
+/** Nom comparable : « Share  point » et « share point » désignent le même applicatif. */
+export function normToolName(name: string | null | undefined): string {
+  return (name ?? '').trim().split(/\s+/).filter(Boolean).join(' ').toLocaleLowerCase('fr');
+}
+
 export interface ExtractedField {
   name: string;
   field_type: ToolFieldType;
@@ -130,6 +143,35 @@ export const toolsApi = {
 
   getDetail: (toolId: string) =>
     fetchJSON<{ success: boolean } & ToolDetail>(`/api/tools/${toolId}`),
+
+  /** L'applicatif du référentiel qui porte ce nom (aux majuscules et espaces près), sans le créer. */
+  findByName: async (name: string): Promise<Tool | null> => {
+    const key = normToolName(name);
+    if (!key) return null;
+    const pick = (tools: Tool[]) => tools.find(t => normToolName(t.name) === key) ?? null;
+    const first = pick((await toolsApi.search(key, 50)).tools);
+    // un nom ancien du référentiel peut garder des espaces en trop, que la recherche ne retrouve pas
+    return first ?? pick((await toolsApi.search('', 500)).tools);
+  },
+
+  // ── Gérer le référentiel (pilotage) : le nom est réécrit dans toutes les procédures ──
+  rename: (toolId: string, name: string) =>
+    fetchJSON<{ success: boolean; tool: Tool; procedures_updated: number }>(`/api/tools/${toolId}`, {
+      method: 'PUT',
+      body: JSON.stringify({ name }),
+    }, 60_000),
+
+  usages: (toolId: string) =>
+    fetchJSON<{ success: boolean; usages: ToolUsage[] }>(`/api/tools/${toolId}/usages`),
+
+  merge: (toolId: string, intoId: string) =>
+    fetchJSON<{ success: boolean; tool: Tool; procedures_updated: number }>(`/api/tools/${toolId}/merge`, {
+      method: 'POST',
+      body: JSON.stringify({ into_id: intoId }),
+    }, 60_000),
+
+  remove: (toolId: string) =>
+    fetchJSON<{ success: boolean }>(`/api/tools/${toolId}`, { method: 'DELETE' }),
 
   // ── Écrans ──
   addScreen: async (toolId: string, name: string, description: string, screenshot?: File) => {
