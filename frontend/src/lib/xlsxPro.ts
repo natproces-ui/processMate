@@ -27,7 +27,7 @@ const sheetName = (n: string) => n.replace(/[\\/?*[\]:]/g, ' ').slice(0, 31) || 
 
 // styles : l'indice dans cellXfs. Même charte que les Word (word_pro.py) : Arial, texte presque noir, gris foncé
 // pour le secondaire, filets fins, en-têtes en gras soulignés d'un filet pétrole, pas de lignes alternées ni d'aplats.
-const S = { def: 0, title: 1, sub: 2, head: 3, body: 4, bodyZ: 5, num: 6, numZ: 7, figV: 8, figL: 9, bold: 10, boldZ: 11, headNum: 12 };
+const S = { def: 0, title: 1, sub: 2, head: 3, body: 4, bodyZ: 5, num: 6, numZ: 7, figV: 8, figL: 9, bold: 10, boldZ: 11, headNum: 12, figLb: 13 };
 
 const STYLES = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
@@ -50,7 +50,7 @@ const STYLES = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <border><left/><right/><top/><bottom style="medium"><color rgb="FF0B6E80"/></bottom><diagonal/></border>
 </borders>
 <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
-<cellXfs count="13">
+<cellXfs count="14">
 <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
 <xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>
 <xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1"/>
@@ -64,6 +64,7 @@ const STYLES = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <xf numFmtId="0" fontId="6" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>
 <xf numFmtId="0" fontId="6" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>
 <xf numFmtId="0" fontId="3" fillId="0" borderId="2" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="bottom" wrapText="1"/></xf>
+<xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="left" vertical="bottom"/></xf>
 </cellXfs>
 <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
 </styleSheet>`;
@@ -92,7 +93,15 @@ function sheetXml(sh: XSheet): { xml: string; filter: string | null } {
     const ncol = sh.columns.length;
     if (sh.title) { r++; rows.push(`<row r="${r}" ht="24" customHeight="1">${cell(`A${r}`, sh.title, S.title)}</row>`); }
     if (sh.subtitle) { r++; rows.push(`<row r="${r}">${cell(`A${r}`, sh.subtitle, S.sub)}</row>`); }
-    if (sh.figures?.length) {
+    if (sh.figures?.length && sh.figures.length > ncol) {
+        // trop peu de colonnes pour les mettre côte à côte : un chiffre par ligne, son libellé à droite
+        r++;
+        rows.push(`<row r="${r}" ht="8" customHeight="1"/>`);
+        for (const [v, l] of sh.figures) {
+            r++;
+            rows.push(`<row r="${r}" ht="26" customHeight="1">${cell(`A${r}`, v, S.figV)}${cell(`B${r}`, l, S.figLb)}</row>`);
+        }
+    } else if (sh.figures?.length) {
         r++;
         rows.push(`<row r="${r}" ht="8" customHeight="1"/>`);
         r++;
@@ -103,7 +112,9 @@ function sheetXml(sh: XSheet): { xml: string; filter: string | null } {
     if (r) { r++; rows.push(`<row r="${r}" ht="8" customHeight="1"/>`); }
     r++;
     const headRow = r;
-    rows.push(`<row r="${r}" ht="22" customHeight="1">${sh.columns.map((c, i) => cell(`${colName(i)}${r}`, c.header, c.num ? S.headNum : S.head)).join('')}</row>`);
+    // en-tête plus haut si un intitulé ne tient pas sur une ligne (gras : un peu plus large que le texte courant)
+    const headLines = Math.max(1, ...sh.columns.map(c => Math.ceil(c.header.length / Math.max(4, Math.floor(c.width * 0.95)))));
+    rows.push(`<row r="${r}" ht="${9 + 13 * headLines}" customHeight="1">${sh.columns.map((c, i) => cell(`${colName(i)}${r}`, c.header, c.num ? S.headNum : S.head)).join('')}</row>`);
     sh.rows.forEach((vals, n) => {
         r++;
         const z = n % 2 === 1;
