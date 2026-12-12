@@ -207,12 +207,47 @@ class DossierProcedure(BaseModel):
     regles: List[str] = []
 
 
+class DossierEchangeDetail(BaseModel):
+    nature: str
+    procedure: str
+    etape: str
+    suivante: str = ""
+
+
 class DossierEchange(BaseModel):
     applicatif: str
     meme_etape: int = 0
     sortants: int = 0
     entrants: int = 0
     procedures: int = 0
+    details: List[DossierEchangeDetail] = []
+
+
+class DossierChamp(BaseModel):
+    name: str
+    field_type: str = "texte"
+    required: bool = False
+    example_value: Optional[str] = None
+
+
+class DossierEcran(BaseModel):
+    name: str
+    description: Optional[str] = None
+    image: Optional[str] = None  # PNG en data URL : la page dessinée de l'écran
+    fields: List[DossierChamp] = []
+
+
+class DossierLigne(BaseModel):
+    type: str = ""
+    name: str
+    description: Optional[str] = None
+
+
+class DossierFiche(BaseModel):
+    ecrans: List[DossierEcran] = []
+    codes: List[DossierLigne] = []
+    regles: List[DossierLigne] = []
+    donnees: List[DossierLigne] = []
 
 
 class DossierBody(BaseModel):
@@ -220,93 +255,123 @@ class DossierBody(BaseModel):
     version: str = "AS IS"
     procedures: List[DossierProcedure]
     echanges: List[DossierEchange] = []
+    fiche: Optional[DossierFiche] = None
+    organisation: str = ""
+
+
+_TYPES_CHAMP = {"texte": "Texte", "nombre": "Nombre", "date": "Date", "liste": "Liste", "case": "Case à cocher",
+                "fichier": "Pièce jointe", "affichage": "Affiché"}
+_TYPES_CODE = {"transaction": "Transaction", "produit": "Produit", "erreur": "Erreur", "informatique": "Informatique"}
+_TYPES_REGLE = {"validation": "Validation", "calcul": "Calcul", "controle": "Contrôle", "autre": "Autre"}
+_NATURES = {"entree": "Entrée", "sortie": "Sortie", "reference": "Référence"}
+
+
+def _plural(n: int, word: str) -> str:
+    return f"{n} {word}{'s' if n > 1 else ''}"
 
 
 @router.post("/dossier-word")
 def dossier_word(body: DossierBody):
-    """Document Word du bout en bout d'un applicatif : synthèse, puis pour chaque procédure son sous-logigramme
-    (étapes de l'applicatif seulement), ses étapes détaillées et les règles de gestion qui le citent.
-    Tout vient des procédures : aucune intelligence artificielle."""
-    import base64
-    import io
-    from datetime import date
-    from docx import Document
-    from docx.enum.table import WD_TABLE_ALIGNMENT
-    from docx.shared import Cm, Pt, RGBColor
+    """Dossier Word du bout en bout d'un applicatif, prêt à remettre : page de garde, sommaire, synthèse chiffrée,
+    fiche de l'applicatif (écrans dessinés, champs, codes, règles, données), échanges avec les autres applicatifs,
+    puis chaque procédure avec son sous-logigramme et ses étapes. Tout vient des procédures et de la fiche :
+    aucune intelligence artificielle."""
     from fastapi.responses import Response
+    from processor.word_pro import ProDoc
 
-    PETROLE = RGBColor(0x0B, 0x6E, 0x80)
-    doc = Document()
-    for s in doc.sections:
-        s.left_margin = s.right_margin = Cm(2)
-    doc.styles["Normal"].font.name = "Calibri"
-    doc.styles["Normal"].font.size = Pt(10)
+    tool, procs = body.tool, body.procedures
+    n_steps = sum(len(p.steps) for p in procs)
+    actors = sorted({s.acteur for p in procs for s in p.steps if s.acteur})
+    fiche = body.fiche or DossierFiche()
 
-    def table(headers, rows, widths):
-        t = doc.add_table(rows=1, cols=len(headers))
-        t.style = "Table Grid"
-        t.alignment = WD_TABLE_ALIGNMENT.CENTER
-        for i, h in enumerate(headers):
-            cell = t.rows[0].cells[i]
-            cell.text = ""
-            run = cell.paragraphs[0].add_run(h)
-            run.bold = True
-            run.font.size = Pt(9)
-        for r in rows:
-            cells = t.add_row().cells
-            for i, v in enumerate(r):
-                cells[i].text = ""
-                cells[i].paragraphs[0].add_run(str(v or "")).font.size = Pt(9)
-        for row in t.rows:
-            for i, w in enumerate(widths):
-                row.cells[i].width = Cm(w)
-        return t
+    d = ProDoc(f"Dossier applicatif {tool}", f"Bout en bout dans les procédures {body.version}",
+               header_label=f"Dossier applicatif {tool}, {body.version}")
+    facts = [("Applicatif", tool), ("Processus", body.version), ("Procédures", str(len(procs))), ("Étapes", str(n_steps))]
+    if body.organisation:
+        facts.insert(0, ("Organisation", body.organisation))
+    d.cover("Dossier applicatif", facts, "Document établi à partir des procédures formalisées et de la fiche de l'applicatif.")
+    d.toc()
 
-    n_steps = sum(len(p.steps) for p in body.procedures)
-    title = doc.add_heading(f"Dossier applicatif : {body.tool}", 0)
-    for r in title.runs:
-        r.font.color.rgb = PETROLE
-    doc.add_paragraph(f"Processus {body.version}, {len(body.procedures)} procédure{'s' if len(body.procedures) > 1 else ''}, "
-                      f"{n_steps} étape{'s' if n_steps > 1 else ''} utilisant l'applicatif. Édité le {date.today().strftime('%d/%m/%Y')}.")
+    # 1. Synthèse
+    d.h1("1. Synthèse")
+    d.key_figures([(str(len(procs)), "procédures"), (str(n_steps), "étapes"), (str(len(actors)), "acteurs"),
+                   (str(len(body.echanges)), "applicatifs en échange")])
+    d.para(f"{tool} intervient dans {_plural(len(procs), 'procédure')} {body.version}, sur {_plural(n_steps, 'étape')}. "
+           f"Le tableau ci-dessous situe chaque procédure ; la partie 4 détaille ses étapes et son sous-logigramme.")
+    d.table(["Procédure", "Réf.", "Étapes", "Acteurs"],
+            [[p.title, p.ref, len(p.steps), ", ".join(sorted({s.acteur for s in p.steps if s.acteur}))] for p in procs],
+            [7.4, 2.3, 1.5, 5.8], num_cols=(2,))
 
-    doc.add_heading("Synthèse", 1)
-    table(["Procédure", "Réf.", "Étapes", "Acteurs"],
-          [[p.title, p.ref, len(p.steps), ", ".join(sorted({s.acteur for s in p.steps if s.acteur}))] for p in body.procedures],
-          [7.5, 2.5, 1.5, 5.5])
+    # 2. Fiche de l'applicatif
+    if fiche.ecrans or fiche.codes or fiche.regles or fiche.donnees:
+        d.page_break()
+        d.h1("2. Fiche de l'applicatif")
+        d.muted("Écrans, codes, règles et données de l'applicatif, tels que décrits dans sa fiche.")
+        if fiche.ecrans:
+            d.h2(f"2.1 Écrans ({len(fiche.ecrans)})")
+            for e in fiche.ecrans:
+                d.h3(e.name)
+                if e.description:
+                    d.para(e.description).paragraph_format.keep_with_next = True
+                if e.image:
+                    d.figure(e.image, f"écran « {e.name} »", max_width_cm=17, max_height_cm=11, border=True)
+                if e.fields:
+                    d.table(["Champ", "Type", "Obligatoire", "Exemple"],
+                            [[f.name, _TYPES_CHAMP.get(f.field_type, f.field_type), "Oui" if f.required else "", f.example_value or ""] for f in e.fields],
+                            [6, 3, 2.5, 5.5])
+        if fiche.codes:
+            d.h2(f"2.2 Codes ({len(fiche.codes)})")
+            d.table(["Type", "Code", "Description"],
+                    [[_TYPES_CODE.get(c.type, c.type), c.name, c.description or ""] for c in fiche.codes], [2.6, 4.4, 10])
+        if fiche.regles:
+            d.h2(f"2.3 Règles de l'applicatif ({len(fiche.regles)})")
+            d.table(["Type", "Règle", "Description"],
+                    [[_TYPES_REGLE.get(r_.type, r_.type), r_.name, r_.description or ""] for r_ in fiche.regles], [2.4, 4.6, 10])
+        if fiche.donnees:
+            d.h2(f"2.4 Données ({len(fiche.donnees)})")
+            d.table(["Nature", "Donnée", "Description"],
+                    [[_NATURES.get(x.type, x.type), x.name, x.description or ""] for x in fiche.donnees], [2.4, 4.6, 10])
 
+    # 3. Échanges
     if body.echanges:
-        doc.add_heading("Échanges avec les autres applicatifs", 1)
-        doc.add_paragraph("Déduits de l'enchaînement des étapes : deux applicatifs sur une même étape, ou une étape de l'un suivie d'une étape de l'autre.")
-        table(["Applicatif", "Même étape", f"{body.tool} puis lui", f"Lui puis {body.tool}", "Procédures"],
-              [[e.applicatif, e.meme_etape, e.sortants, e.entrants, e.procedures] for e in body.echanges],
-              [5.5, 2.5, 3, 3, 2.5])
+        d.page_break()
+        d.h1("3. Échanges avec les autres applicatifs")
+        d.para("Déduits de l'enchaînement des étapes : deux applicatifs sur une même étape, ou une étape de l'un "
+               "suivie d'une étape de l'autre (à travers les branchements).")
+        d.table(["Applicatif", "Même étape", f"{tool} puis lui", f"Lui puis {tool}", "Procédures"],
+                [[e.applicatif, e.meme_etape, e.sortants, e.entrants, e.procedures] for e in body.echanges],
+                [5.6, 2.6, 3, 3, 2.8], num_cols=(1, 2, 3, 4), bold_first=True)
+        for e in body.echanges:
+            if not e.details:
+                continue
+            d.h3(e.applicatif)
+            d.table(["Nature", "Procédure", "Étape", "Étape suivante"],
+                    [[x.nature, x.procedure, x.etape, x.suivante] for x in e.details], [3.4, 5, 4.3, 4.3], size=8.5)
 
-    for p in body.procedures:
-        doc.add_page_break()
-        h = doc.add_heading(f"{p.ref} {p.title}".strip(), 1)
-        for r in h.runs:
-            r.font.color.rgb = PETROLE
-        if p.image and "," in p.image:
-            try:
-                doc.add_picture(io.BytesIO(base64.b64decode(p.image.split(",", 1)[1])), width=Cm(17))
-            except Exception:
-                doc.add_paragraph("(logigramme indisponible)")
-        doc.add_heading("Étapes", 2)
-        table(["N°", "Étape", "Acteur", "Applicatifs", "Description"],
-              [[s.id, s.etape + (f"\nDéclencheur : {s.declencheur}" if s.declencheur else "")
-                + (f"\nÉcrans : {', '.join(s.ecrans)}" if s.ecrans else ""),
-                s.acteur + (f" ({s.departement})" if s.departement and s.departement != s.acteur else ""),
-                s.applicatifs, s.description] for s in p.steps],
-              [1, 4.5, 3, 2.5, 6])
+    # 4. Procédures
+    d.page_break()
+    d.h1("4. Procédures")
+    for p in procs:
+        d.h2(f"{p.ref} {p.title}".strip())
+        p_actors = sorted({s.acteur for s in p.steps if s.acteur})
+        d.muted(f"{_plural(len(p.steps), 'étape')} avec {tool}" + (f" ; acteurs : {', '.join(p_actors)}" if p_actors else ""))
+        if p.image:
+            d.figure(p.image, f"{p.title}, étapes réalisées avec {tool}", max_height_cm=13)
+        d.table(["N°", "Étape", "Acteur", "Description"],
+                [[s.id,
+                  s.etape
+                  + (f"\nApplicatifs : {s.applicatifs}" if s.applicatifs and s.applicatifs.strip().lower() != tool.lower() else "")
+                  + (f"\nDéclencheur : {s.declencheur}" if s.declencheur else "")
+                  + (f"\nÉcrans : {', '.join(s.ecrans)}" if s.ecrans else ""),
+                  s.acteur + (f"\n({s.departement})" if s.departement and s.departement != s.acteur else ""),
+                  s.description] for s in p.steps],
+                [1, 5, 3.4, 7.6], num_cols=(0,))
         if p.regles:
-            doc.add_heading(f"Règles de gestion qui citent {body.tool}", 2)
-            for rule in p.regles:
-                doc.add_paragraph(rule, style="List Bullet")
+            d.h3(f"Règles de gestion qui citent {tool}")
+            d.bullets(p.regles)
 
-    buf = io.BytesIO()
-    doc.save(buf)
-    name = "".join(c if (c.isascii() and c.isalnum()) or c in " -_+" else " " for c in body.tool).strip() or "applicatif"
-    return Response(buf.getvalue(), media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    name = "".join(c if (c.isascii() and c.isalnum()) or c in " -_+" else " " for c in tool).strip() or "applicatif"
+    return Response(d.bytes(), media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                     headers={"Content-Disposition": f'attachment; filename="Dossier {name}.docx"'})
 
 

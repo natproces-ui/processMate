@@ -6,7 +6,7 @@ Couleurs exactes extraites du document de référence CIH Bank.
 
 from docx import Document
 from docx.shared import Inches, Pt, RGBColor, Cm
-from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_LINE_SPACING
+from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_LINE_SPACING, WD_TAB_ALIGNMENT
 from docx.enum.style import WD_STYLE_TYPE
 from docx.enum.table import WD_ALIGN_VERTICAL
 from docx.oxml.ns import qn
@@ -16,6 +16,8 @@ import io
 import tempfile
 import logging
 from typing import Dict, List, Any, Optional
+
+from processor.word_pro import _field, _para_border_bottom, _cant_split
 
 logger = logging.getLogger(__name__)
 
@@ -178,6 +180,7 @@ class DocumentBuilder:
 
         self.doc.core_properties.title = metadata.get('nom') or 'Procédure'
         self.step_id_to_name = {s['id']: s['étape'] for s in workflow}
+        self._add_header_footer(metadata)
 
         self._add_procedure_header(metadata)
         self._add_generalites(metadata)
@@ -199,6 +202,39 @@ class DocumentBuilder:
         self.doc.save(tmp.name)
         logger.info(f"💾 Document sauvegardé : {tmp.name}")
         return tmp.name
+
+    # ── En-tête et pied de page (pages suivantes), champs mis à jour à l'ouverture ──
+
+    def _add_header_footer(self, metadata: Dict[str, Any]):
+        grey = RGBColor(118, 118, 118)
+        sec = self.doc.sections[0]
+        sec.header_distance = sec.footer_distance = Cm(1)
+        sec.different_first_page_header_footer = True
+        hp = sec.header.paragraphs[0]
+        ref = ', '.join(v for v in (f"Réf. {metadata.get('ref')}" if metadata.get('ref') else '',
+                                    f"version {metadata.get('version')}" if metadata.get('version') else '') if v)
+        # le style En-tête porte des taquets (centre 8,25 cm, droite 16,5 cm) : on les annule, droite à 16 cm
+        tabs = hp.paragraph_format.tab_stops
+        tabs.add_tab_stop(Inches(3.25), WD_TAB_ALIGNMENT.CLEAR)
+        tabs.add_tab_stop(Inches(6.5), WD_TAB_ALIGNMENT.CLEAR)
+        tabs.add_tab_stop(Cm(16), WD_TAB_ALIGNMENT.RIGHT)
+        _run(hp, metadata.get('nom') or 'Procédure', size=8.5, color=grey)
+        if ref:
+            _run(hp, f"\t{ref}", size=8.5, color=grey)
+        _para_border_bottom(hp, BORDER_LIGHT, 4)
+        for sp in (sec.footer, sec.first_page_footer):
+            fp = sp.paragraphs[0]
+            fp.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+            _run(fp, "Page ", size=8.5, color=grey)
+            r = _field(fp, "PAGE", "1"); r.font.size = Pt(8.5); r.font.color.rgb = grey
+            _run(fp, " sur ", size=8.5, color=grey)
+            r = _field(fp, "NUMPAGES", "1"); r.font.size = Pt(8.5); r.font.color.rgb = grey
+        settings = self.doc.settings.element
+        upd = OxmlElement('w:updateFields'); upd.set(qn('w:val'), 'true'); settings.append(upd)
+
+    def _empty(self, text: str = "Sans objet."):
+        p = self.doc.add_paragraph()
+        _run(p, text, italic=True, size=9, color=RGBColor(118, 118, 118))
 
     # ── 1. Header ────────────────────────────────────────────────────────────
 
@@ -237,16 +273,18 @@ class DocumentBuilder:
         _run(p_nom, metadata.get('nom', 'Procédure'), bold=True, size=16, color=BLACK)
 
         # Colonne droite : Réf / Version / Dates
-        p_ref = cell_right.paragraphs[0]
-        _run(p_ref, f"Réf : {metadata.get('ref', '')}", size=9)
-
-        for label, key in [
+        cell_left.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
+        cell_right.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
+        for i, (label, key) in enumerate([
+            ("Réf. : ", 'ref'),
             ("Version : ", 'version'),
             ("Date de prise d'effet : ", 'dateEffet'),
-            ("Date diffusion : ", 'dateDiffusion'),
-        ]:
-            p = cell_right.add_paragraph()
-            _run(p, f"{label}{metadata.get(key, '')}", size=9)
+            ("Date de diffusion : ", 'dateDiffusion'),
+        ]):
+            p = cell_right.paragraphs[0] if i == 0 else cell_right.add_paragraph()
+            p.paragraph_format.space_after = Pt(2)
+            _run(p, label, size=9, color=RGBColor(118, 118, 118))
+            _run(p, str(metadata.get(key) or ''), size=9, bold=True)
 
         # Largeurs : 60% / 40%
         total_cm = 16.0
@@ -262,13 +300,11 @@ class DocumentBuilder:
 
         self._add_h2("Objet")
         objet = metadata.get('objet', '')
-        if objet:
-            self.doc.add_paragraph(objet)
+        self.doc.add_paragraph(objet) if objet else self._empty("À compléter.")
 
         self._add_h2("Périmètre d'application")
         perimeter = metadata.get('perimeter', '')
-        if perimeter:
-            self.doc.add_paragraph(perimeter)
+        self.doc.add_paragraph(perimeter) if perimeter else self._empty("À compléter.")
 
         self._add_h2("Acteurs")
         internes = metadata.get('responsabilites_internes', [])
@@ -286,7 +322,7 @@ class DocumentBuilder:
                 sp = self.doc.add_paragraph(style='List Bullet 2')
                 _run(sp, actor)
         if not internes and not externes:
-            self.doc.add_paragraph()
+            self._empty()
 
         self._add_h2("Références")
         references = metadata.get('references', '')
@@ -298,7 +334,7 @@ class DocumentBuilder:
             else:
                 self.doc.add_paragraph(references)
         else:
-            self.doc.add_paragraph()
+            self._empty()
 
         self._add_h2("Définitions")
         definitions = metadata.get('definitions', [])
@@ -309,7 +345,7 @@ class DocumentBuilder:
                     _run(p, f"{item.get('terme', '')} : ", bold=True)
                     _run(p, item.get('definition', ''))
         else:
-            self.doc.add_paragraph()
+            self._empty()
 
         self._add_h2("Abréviations")
         abbreviations = metadata.get('abbreviations', [])
@@ -320,7 +356,7 @@ class DocumentBuilder:
                     _run(p, f"{item.get('abrv', '')} : ", bold=True)
                     _run(p, item.get('signification', ''))
         else:
-            self.doc.add_paragraph()
+            self._empty()
 
         self.doc.add_page_break()
 
@@ -339,13 +375,11 @@ class DocumentBuilder:
         instrText.set(qn('xml:space'), 'preserve')
         instrText.text = 'TOC \\o "1-3" \\h \\z \\u'
         run._r.append(instrText)
+        sep = OxmlElement('w:fldChar'); sep.set(qn('w:fldCharType'), 'separate'); run._r.append(sep)
+        t = OxmlElement('w:t'); t.text = "Le sommaire se calcule à l’ouverture du document."; run._r.append(t)
         fldChar2 = OxmlElement('w:fldChar')
         fldChar2.set(qn('w:fldCharType'), 'end')
         run._r.append(fldChar2)
-
-        note = self.doc.add_paragraph()
-        _run(note, "(Clic droit → « Mettre à jour les champs » dans Word pour générer la table)",
-             italic=True, size=8, color=BLACK)
 
         self.doc.add_page_break()
 
@@ -363,9 +397,10 @@ class DocumentBuilder:
                 for line in regles.split('\n'):
                     line = line.strip()
                     if line:
-                        self.doc.add_paragraph(line)
+                        bp = self.doc.add_paragraph(style='List Bullet')
+                        _run(bp, line)
         else:
-            self.doc.add_paragraph()
+            self._empty()
 
     # ── 5. Logigramme ────────────────────────────────────────────────────────
 
@@ -374,21 +409,30 @@ class DocumentBuilder:
         try:
             b64 = diagram_base64.split(',')[1] if diagram_base64.startswith('data:image') else diagram_base64
             image_data = base64.b64decode(b64)
+            # Tient dans la page : 16 cm de large au plus, 18 cm de haut au plus
+            width, height = Cm(16), None
+            try:
+                from PIL import Image
+                w_px, h_px = Image.open(io.BytesIO(image_data)).size
+                if h_px * 16 / w_px > 18:
+                    width, height = None, Cm(18)
+            except Exception:
+                pass
             p = self.doc.add_paragraph()
             p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-            p.add_run().add_picture(io.BytesIO(image_data), width=Inches(6.3))
+            p.paragraph_format.keep_with_next = True
+            p.add_run().add_picture(io.BytesIO(image_data), width=width, height=height)
+            cap = self.doc.add_paragraph()
+            cap.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            _run(cap, "Logigramme de la procédure", italic=True, size=8.5, color=RGBColor(118, 118, 118))
             logger.info(f"✅ Logigramme inséré ({len(image_data)} bytes)")
         except Exception as e:
             logger.error(f"❌ Erreur logigramme : {e}")
-            p = self.doc.add_paragraph()
-            _run(p, f"[Logigramme non disponible : {e}]", color=RGBColor(200, 0, 0))
-        self.doc.add_page_break()
+            self._empty("Logigramme non disponible.")
 
     def _add_logigramme_placeholder(self):
         self._add_h2("1.2 Logigramme")
-        p = self.doc.add_paragraph()
-        _run(p, "[Logigramme non inclus]", italic=True, color=BLACK)
-        self.doc.add_page_break()
+        self._empty("Logigramme non inclus.")
 
     # ── 6. Description des opérations ────────────────────────────────────────
 
@@ -411,10 +455,12 @@ class DocumentBuilder:
         Tableau 2 colonnes : Acteur | valeur / Description | valeur
         Applicatif : xxx (si présent)
         """
-        # Titre
+        # Titre : numéro en bleu CIH, intitulé en gras ; gardé avec son tableau
         p_title = self.doc.add_paragraph()
-        p_title.paragraph_format.space_before = Pt(8)
-        _run(p_title, f"{number}.  {step['étape']}", bold=True)
+        p_title.paragraph_format.space_before = Pt(10)
+        p_title.paragraph_format.keep_with_next = True
+        _run(p_title, f"{number}.  ", bold=True, color=BLUE_H1)
+        _run(p_title, step['étape'], bold=True)
 
         # Élément déclencheur
         declencheur = ''
@@ -422,75 +468,58 @@ class DocumentBuilder:
             declencheur = (enrichment.get('declencheur', '') if enrichment else '') or step.get('condition', '')
         elif enrichment:
             declencheur = enrichment.get('declencheur', '')
-
         if declencheur:
             p_dec = self.doc.add_paragraph()
-            _run(p_dec, f"Elément déclencheur : {declencheur}", italic=True, size=9)
-
-        # Tableau Acteur / Description
-        table = self.doc.add_table(rows=2, cols=2)
-        table.style = 'Table Grid'
-        _set_table_borders(table, color=BORDER_TABLE, sz=4)
-
-        # Ligne 1 — Acteur
-        c_lbl_a = table.cell(0, 0)
-        c_val_a = table.cell(0, 1)
-        _set_cell_bg(c_lbl_a, 'F2F2F2')
-
-        p_al = c_lbl_a.paragraphs[0]
-        _run(p_al, "Acteur :", bold=True)
+            p_dec.paragraph_format.keep_with_next = True
+            _run(p_dec, "Élément déclencheur : ", italic=True, size=9, color=RGBColor(118, 118, 118))
+            _run(p_dec, declencheur, italic=True, size=9)
 
         acteur = step.get('acteur', '')
-        dept   = step.get('département', '')
-        p_av = c_val_a.paragraphs[0]
-        _run(p_av, f"{acteur} - {dept}" if dept else acteur)
-
-        # Ligne 2 — Description / Commentaire
-        c_lbl_d = table.cell(1, 0)
-        c_val_d = table.cell(1, 1)
-        _set_cell_bg(c_lbl_d, 'F2F2F2')
-        c_lbl_d.vertical_alignment = WD_ALIGN_VERTICAL.TOP
-        c_val_d.vertical_alignment = WD_ALIGN_VERTICAL.TOP
-
-        label_desc = "Commentaire :" if step['typeBpmn'] in ['ExclusiveGateway', 'StartEvent', 'EndEvent'] else "Description :"
-        _run(c_lbl_d.paragraphs[0], label_desc, bold=True)
-
-        desc_lines = self._build_description(step, enrichment)
-        first = True
-        for line in desc_lines:
-            p = c_val_d.paragraphs[0] if first else c_val_d.add_paragraph()
-            first = False
-            if line.startswith('• '):
-                try:
-                    p.style = self.doc.styles['List Bullet']
-                except Exception:
-                    pass
-                _run(p, line[2:])
-            else:
-                _run(p, line)
-
-        # Largeurs 22% / 78%
-        total_cm = 16.0
-        _set_col_width(table, 0, total_cm * 0.22)
-        _set_col_width(table, 1, total_cm * 0.78)
-
-        # Applicatif
+        dept = step.get('département', '')
+        label_desc = "Commentaire" if step['typeBpmn'] in ['ExclusiveGateway', 'StartEvent', 'EndEvent'] else "Description"
         outil = step.get('outil', '').strip() or (enrichment.get('applicatif', '').strip() if enrichment else '')
-        if outil:
-            p_app = self.doc.add_paragraph()
-            _run(p_app, "Applicatif : ", bold=True, size=9)
-            _run(p_app, outil, size=9)
-
-        # Indicateurs (durée / fréquence / KPI) — hors du champ Description
+        indicateurs = []
         if enrichment:
-            for label, key in [("Durée estimée : ", 'duree_estimee'), ("Fréquence : ", 'frequence'), ("KPI : ", 'kpi')]:
-                value = enrichment.get(key)
-                if value:
-                    p_ind = self.doc.add_paragraph()
-                    _run(p_ind, label, bold=True, size=9)
-                    _run(p_ind, value, size=9)
+            for label, key in [("Durée estimée", 'duree_estimee'), ("Fréquence", 'frequence'), ("KPI", 'kpi')]:
+                if enrichment.get(key):
+                    indicateurs.append(f"{label} : {enrichment[key]}")
+        rows = [("Acteur", [f"{acteur}, {dept}" if dept and dept != acteur else acteur]),
+                (label_desc, self._build_description(step, enrichment))]
+        if outil:
+            rows.append(("Applicatif", [outil]))
+        if indicateurs:
+            rows.append(("Indicateurs", indicateurs))
 
-        self.doc.add_paragraph()
+        # Tableau libellé | contenu (format CIH), d'un seul tenant
+        table = self.doc.add_table(rows=len(rows), cols=2)
+        table.style = 'Table Grid'
+        _set_table_borders(table, color=BORDER_TABLE, sz=4)
+        for i, (label, lines) in enumerate(rows):
+            c_lbl, c_val = table.cell(i, 0), table.cell(i, 1)
+            _set_cell_bg(c_lbl, 'F2F2F2')
+            c_lbl.vertical_alignment = c_val.vertical_alignment = WD_ALIGN_VERTICAL.TOP
+            _run(c_lbl.paragraphs[0], label, bold=True, size=9.5)
+            for j, line in enumerate(lines):
+                pv = c_val.paragraphs[0] if j == 0 else c_val.add_paragraph()
+                if line.startswith('• '):
+                    try:
+                        pv.style = self.doc.styles['List Bullet']
+                    except Exception:
+                        pass
+                    line = line[2:]
+                _run(pv, line, size=9.5)
+            _cant_split(table.rows[i])
+            if i < len(rows) - 1:
+                for c in (c_lbl, c_val):
+                    for pp in c.paragraphs:
+                        pp.paragraph_format.keep_with_next = True
+            for c in (c_lbl, c_val):
+                for pp in c.paragraphs:
+                    pp.paragraph_format.space_after = Pt(2)
+
+        total_cm = 16.0
+        _set_col_width(table, 0, total_cm * 0.20)
+        _set_col_width(table, 1, total_cm * 0.80)
 
     def _build_description(self, step, enrichment):
         lines = []
@@ -511,19 +540,18 @@ class DocumentBuilder:
                 target_id = out.get('targetId', '')  if isinstance(out, dict) else out.targetId
                 target_name = self.step_id_to_name.get(target_id, target_id)
                 if label and target_name:
-                    lines.append(f"• Si {label} → {target_name}")
+                    lines.append(f"• Si {label} : {target_name}")
         elif type_bpmn == 'EndEvent' and not lines:
             lines.append("Fin du processus.")
         elif type_bpmn == 'StartEvent' and not lines:
             lines.append("Début du processus.")
 
-        return lines if lines else ['—']
+        return lines if lines else ['Sans commentaire.']
 
     # ── 7. Annexes ───────────────────────────────────────────────────────────
 
     def _add_annexes(self, annexe_items: List[Dict[str, str]]):
-        self.doc.add_page_break()
-        self._add_h1("Annexes")
+        self._add_h1("Annexes").paragraph_format.page_break_before = True
         for item in annexe_items:
             titre = item.get('titre', '').strip()
             contenu = item.get('contenu', '').strip()

@@ -204,20 +204,27 @@ class DossierWordTest(unittest.TestCase):
     def test_document_produit(self):
         import base64, io
         from docx import Document
-        png = base64.b64encode(bytes.fromhex(
-            "89504e470d0a1a0a0000000d4948445200000001000000010806000000"
-            "1f15c4890000000d49444154789c6360000002000100e221bc330000000049454e44ae426082")).decode()
+        from PIL import Image
+        buf = io.BytesIO(); Image.new("RGB", (400, 200), "white").save(buf, "PNG")
+        png = base64.b64encode(buf.getvalue()).decode()
         body = r.DossierBody(tool="Nova Décision", procedures=[r.DossierProcedure(
             title="Crédit documentaire import", ref="SP07-01", image="data:image/png;base64," + png,
             steps=[r.DossierStep(id="2", etape="Saisir le crédit", acteur="Back-office", applicatifs="TI+, Swift Alliance",
                                  description="Saisie dans TI+.", ecrans=["Saisie LC"])],
             regles=["Toute ouverture est saisie dans TI+."])],
-            echanges=[r.DossierEchange(applicatif="SWIFT", meme_etape=1, sortants=2, entrants=0, procedures=1)])
+            echanges=[r.DossierEchange(applicatif="SWIFT", meme_etape=1, sortants=2, entrants=0, procedures=1,
+                                       details=[r.DossierEchangeDetail(nature="Même étape", procedure="Crédit documentaire import", etape="Saisir le crédit")])],
+            fiche=r.DossierFiche(ecrans=[r.DossierEcran(name="Événement Ouverture", description="Création.", image="data:image/png;base64," + png,
+                                                         fields=[r.DossierChamp(name="Montant", field_type="nombre", required=True)])],
+                                 codes=[r.DossierLigne(type="transaction", name="MT700", description="Ouverture")]))
         res = r.dossier_word(body)
         self.assertIn("Dossier Nova D cision.docx", res.headers["content-disposition"])
         text = "\n".join(p.text for p in Document(io.BytesIO(res.body)).paragraphs)
-        self.assertIn("Dossier applicatif : Nova Décision", text)
+        self.assertIn("Dossier applicatif Nova Décision", text)
         self.assertIn("Règles de gestion qui citent Nova Décision", text)
+        self.assertIn("2. Fiche de l'applicatif", text)
+        self.assertIn("Figure 1 : écran « Événement Ouverture »", text)
+        self.assertEqual(len(Document(io.BytesIO(res.body)).inline_shapes), 2)  # l'écran et le sous-logigramme
         self.assertIn("Échanges avec les autres applicatifs", text)
         cells = [c.text for t in Document(io.BytesIO(res.body)).tables for row in t.rows for c in row.cells]
         self.assertIn("SWIFT", cells)

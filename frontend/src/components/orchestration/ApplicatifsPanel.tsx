@@ -222,7 +222,7 @@ function ToolEndToEnd({ usage, version, sources, colorFor }: { usage: Usage; ver
         setMenu(false); setExportError(null); setExporting('Préparation…');
         try {
             const d = await buildDossier(usage.name, label, concerned);
-            await downloadDossier(kind, d, (done, total) => setExporting(done < total ? `Logigrammes ${done + 1}/${total}…` : 'Mise en page…'));
+            await downloadDossier(kind, d, label => setExporting(label));
         } catch (e: any) {
             setExportError(e.message || 'Le dossier n’a pas pu être produit.');
         } finally {

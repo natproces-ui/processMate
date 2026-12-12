@@ -7,12 +7,13 @@
  * Tout se fait à partir de la procédure elle-même (pas de l'onglet affiché) : marche depuis n'importe quel onglet,
  * toujours sur le logigramme métier (jamais la Vue IT), et pour plusieurs procédures à la fois (« Tout télécharger »).
  */
-import * as XLSX from 'xlsx';
+import { xlsxPro } from '@/lib/xlsxPro';
 import { API_CONFIG } from '@/lib/api-config';
 import { generateBPMNSimple } from '@/logic/bpmnGeneratorSimple';
 import type { Table1Row } from '@/logic/types';
 import type { TaskEnrichment } from '@/logic/bpmnTypes';
 import { DEFAULT_CIH_METADATA } from '@/components/DocumentExportPanel';
+import { loadPmRenderModules, PM_DIAGRAM_CSS } from '@/components/shared/bpmnLook';
 
 export interface ExportableProcedure {
     title: string;
@@ -54,19 +55,30 @@ export function businessXml(p: ExportableProcedure): string {
     return p.bpmnXml || generateBPMNSimple(p.workflow, p.title) || '';
 }
 
-/** Dessine le logigramme hors écran (aucun onglet à ouvrir) et renvoie son SVG */
+/** Dessine le logigramme hors écran (aucun onglet à ouvrir) et renvoie son SVG, avec le rendu de l'application :
+ *  en-têtes de couloirs en couleur, applicatifs reliés aux étapes (comme à l'écran, pas le dessin brut de bpmn-js). */
 export async function diagramSvg(p: ExportableProcedure): Promise<string> {
     const xml = businessXml(p);
     if (!xml) throw new Error('Aucune étape : pas de logigramme à dessiner.');
     const host = document.createElement('div');
     host.style.cssText = 'position:fixed;left:-20000px;top:0;width:1600px;height:1000px;';
     document.body.appendChild(host);
-    const Viewer = (await import('bpmn-js/lib/Viewer')).default;
-    const viewer = new Viewer({ container: host });
+    const [{ default: Viewer }, { laneHeaderModule, linkRendererModule }] = await Promise.all([
+        import('bpmn-js/lib/Viewer'), loadPmRenderModules(),
+    ]);
+    const viewer = new Viewer({ container: host, additionalModules: [laneHeaderModule, linkRendererModule] });
     try {
         await viewer.importXML(xml);
+        // le rendu des couloirs finit ses couleurs juste après l'import
+        await new Promise(r => setTimeout(r, 80));
+        // le nom de la procédure (participant) passe sous les en-têtes de couloirs : redondant avec le titre du document
+        const registry = viewer.get('elementRegistry') as { filter(fn: (e: { type: string }) => boolean): unknown[]; getGraphics(e: unknown): Element | null };
+        for (const el of registry.filter(e => e.type === 'bpmn:Participant')) {
+            registry.getGraphics(el)?.querySelectorAll('.djs-visual > text').forEach(t => t.remove());
+        }
         const { svg } = await viewer.saveSVG();
-        return svg;
+        // les styles du rendu vivent dans la page : on les embarque dans l'image
+        return svg.replace(/<svg([^>]*)>/, `<svg$1><style>text{font-family:Arial,Helvetica,sans-serif}${PM_DIAGRAM_CSS}</style>`);
     } finally {
         viewer.destroy();
         host.remove();
@@ -101,36 +113,38 @@ const blobToDataUrl = (b: Blob) => new Promise<string>((resolve, reject) => {
     r.onload = () => resolve(String(r.result)); r.onerror = () => reject(r.error); r.readAsDataURL(b);
 });
 
-/** Tableau détaillé : un vrai classeur Excel (étapes avec descriptifs et sources, puis la fiche) */
-export function tableXlsx(p: ExportableProcedure): Blob {
+/** Tableau détaillé : classeur Excel mis en forme (fiche, puis étapes avec descriptifs et sources) */
+export async function tableXlsx(p: ExportableProcedure): Promise<Blob> {
     const enr = enrichmentsOf(p);
-    const rows = p.workflow.map(r => {
-        const e = enr[r.id] || ({} as TaskEnrichment);
-        return {
-            'N°': r.id, 'Étape': r.étape, 'Type': r.typeBpmn, 'Département': r.département || '', 'Acteur': r.acteur || '',
-            'Interne / externe': r.typeActeur || '', 'Outil': r.outil || '', 'Condition': r.condition || '',
-            'Suite': (r.outputs || []).map(o => (o.label ? `${o.targetId} (${o.label})` : o.targetId)).join(', '),
-            'Descriptif': e.descriptif || '',
-            'Source': e.source?.fichier ? [e.source.fichier, e.source.endroit].filter(Boolean).join(' · ') : '',
-            'Extrait de la source': e.source?.extrait || '',
-        };
-    });
-    const wb = XLSX.utils.book_new();
-    const steps = XLSX.utils.json_to_sheet(rows);
-    steps['!cols'] = [6, 42, 14, 22, 26, 12, 18, 22, 18, 60, 30, 50].map(w => ({ wch: w }));
-    XLSX.utils.book_append_sheet(wb, steps, 'Étapes');
     const m = (p.metadata || {}) as Record<string, unknown>;
-    const text = (v: unknown) => (Array.isArray(v) ? v.filter(Boolean).join(' ; ') : v ? String(v) : '');
+    const text = (v: unknown) => (Array.isArray(v) ? v.filter(Boolean).join('\n') : v ? String(v) : '');
+    const ref = text(m.ref || m.reference);
+    const today = new Date().toLocaleDateString('fr-FR');
+    const tasks = p.workflow.filter(r => r.typeBpmn === 'Task');
+    const actors = new Set(p.workflow.map(r => r.acteur).filter(Boolean));
+    const tools = new Set(p.workflow.flatMap(r => (r.outil || '').split(',').map(t => t.trim())).filter(Boolean));
     const fiche = [
-        ['Procédure', p.title], ['Objet', text(m.objet)], ['Périmètre', text(m.perimeter || m.perimetre)],
+        ['Procédure', p.title], ['Référence', ref], ['Objet', text(m.objet)], ['Périmètre', text(m.perimeter || m.perimetre)],
         ['Acteurs internes', text(m.responsabilites_internes)], ['Acteurs externes', text(m.responsabilites_externes)],
         ['Références', text(m.references)], ['Règles de gestion', text(m.regles_gestion)],
     ].filter(([, v]) => v);
-    const sheet = XLSX.utils.aoa_to_sheet([['Rubrique', 'Contenu'], ...fiche]);
-    sheet['!cols'] = [{ wch: 22 }, { wch: 100 }];
-    XLSX.utils.book_append_sheet(wb, sheet, 'Fiche');
-    const out = XLSX.write(wb, { bookType: 'xlsx', type: 'array' }) as ArrayBuffer;
-    return new Blob([out], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+    const steps = p.workflow.map(r => {
+        const e = enr[r.id] || ({} as TaskEnrichment);
+        return [/^\d+$/.test(r.id) ? Number(r.id) : r.id, r.étape, r.typeBpmn, r.département || '', r.acteur || '', r.typeActeur || '', r.outil || '', r.condition || '',
+            (r.outputs || []).map(o => (o.label ? `${o.targetId} (${o.label})` : o.targetId)).join(', '),
+            e.descriptif || '', e.source?.fichier ? [e.source.fichier, e.source.endroit].filter(Boolean).join(', ') : '', e.source?.extrait || ''];
+    });
+    return xlsxPro([
+        { name: 'Fiche', title: p.title, subtitle: [ref, `édité le ${today}`].filter(Boolean).join(', '),
+          figures: [[String(tasks.length), 'tâches'], [String(actors.size), 'acteurs'], [String(tools.size), 'applicatifs']],
+          columns: [{ header: 'Rubrique', width: 24, bold: true }, { header: 'Contenu', width: 110 }], rows: fiche },
+        { name: 'Étapes', title: `Étapes de la procédure`, subtitle: p.title,
+          columns: [{ header: 'N°', width: 6, num: true }, { header: 'Étape', width: 40, bold: true }, { header: 'Type', width: 13 },
+              { header: 'Département', width: 20 }, { header: 'Acteur', width: 22 }, { header: 'Interne / externe', width: 12 },
+              { header: 'Applicatifs', width: 18 }, { header: 'Condition', width: 22 }, { header: 'Suite', width: 14 },
+              { header: 'Descriptif', width: 60 }, { header: 'Source', width: 28 }, { header: 'Extrait de la source', width: 50 }],
+          rows: steps },
+    ], { title: p.title });
 }
 
 /** Fiche procédure Word (format CIH), produite par le serveur — sans intelligence artificielle */
@@ -172,7 +186,7 @@ export async function ficheWord(p: ExportableProcedure, png?: Blob | null): Prom
 export async function exportOne(p: ExportableProcedure, kind: ExportKind): Promise<void> {
     if (p.workflow.length === 0) throw new Error('La procédure n’a pas encore d’étapes.');
     if (kind === 'png') return saveBlob(await diagramPng(p), fileName(p.title, 'png'));
-    if (kind === 'xlsx') return saveBlob(tableXlsx(p), fileName(p.title, 'xlsx'));
+    if (kind === 'xlsx') return saveBlob(await tableXlsx(p), fileName(p.title, 'xlsx'));
     if (kind === 'bpmn') return saveBlob(new Blob([businessXml(p)], { type: 'application/xml' }), fileName(p.title, 'bpmn'));
     return saveBlob(await ficheWord(p), fileName(p.title, 'docx'));
 }
@@ -193,7 +207,7 @@ export async function exportAll(procs: ExportableProcedure[], archiveTitle: stri
         try {
             const png = await diagramPng(p);
             zip.file(`${folder}/${fileName(p.title, 'png')}`, png);
-            zip.file(`${folder}/${fileName(p.title, 'xlsx')}`, tableXlsx(p));
+            zip.file(`${folder}/${fileName(p.title, 'xlsx')}`, await tableXlsx(p));
             zip.file(`${folder}/${fileName(p.title, 'docx')}`, await ficheWord(p, png));
             ok++;
         } catch {

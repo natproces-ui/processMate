@@ -1,15 +1,18 @@
 /**
  * Dossier applicatif : le bout en bout d'un applicatif dans les procédures, à remettre tel quel.
- *  - Excel : la synthèse par procédure, toutes les étapes de l'applicatif avec leur détail, les règles de gestion ;
- *  - Word : la même chose, avec le sous-logigramme de chaque procédure (produit par le serveur, sans IA).
- * Tout vient des procédures elles-mêmes : étapes, descriptions, déclencheurs, écrans choisis, règles de gestion.
+ *  - Word (produit par le serveur) : page de garde, sommaire, synthèse, fiche de l'applicatif avec ses écrans
+ *    dessinés, échanges avec les autres applicatifs, puis chaque procédure avec son sous-logigramme et ses étapes ;
+ *  - Excel (produit dans le navigateur) : les mêmes contenus, une feuille par thème, mis en forme.
+ * Tout vient des procédures et de la fiche de l'applicatif : aucune intelligence artificielle.
  */
-import * as XLSX from 'xlsx';
 import { API_CONFIG } from '@/lib/api-config';
 import { generateBPMNSimple } from '@/logic/bpmnGeneratorSimple';
 import { diagramPng, fileName, saveBlob } from '@/lib/procedureExport';
 import { rulesCiting, toolExchanges, toolSteps, toolSubWorkflow, type Exchange } from '@/logic/toolSubWorkflow';
 import { loadToolDetail } from '@/components/orchestration/StepScreensPicker';
+import { xlsxPro, type XSheet } from '@/lib/xlsxPro';
+import { screenPng } from '@/lib/screenImage';
+import type { ToolDetail } from '@/lib/toolsApi';
 import type { Table1Row } from '@/logic/types';
 import type { TaskEnrichment } from '@/logic/bpmnTypes';
 
@@ -28,7 +31,12 @@ export interface DossierStep {
 }
 
 export interface DossierProcedure { title: string; ref: string; sub: Table1Row[]; steps: DossierStep[]; regles: string[] }
-export interface Dossier { tool: string; version: string; procedures: DossierProcedure[]; exchanges: Exchange[] }
+export interface Dossier { tool: string; version: string; procedures: DossierProcedure[]; exchanges: Exchange[]; fiche: ToolDetail | null }
+
+const FIELD_TYPES: Record<string, string> = { texte: 'Texte', nombre: 'Nombre', date: 'Date', liste: 'Liste', case: 'Case à cocher', fichier: 'Pièce jointe', affichage: 'Affiché' };
+const CODE_TYPES: Record<string, string> = { transaction: 'Transaction', produit: 'Produit', erreur: 'Erreur', informatique: 'Informatique' };
+const RULE_TYPES: Record<string, string> = { validation: 'Validation', calcul: 'Calcul', controle: 'Contrôle', autre: 'Autre' };
+const NATURES: Record<string, string> = { entree: 'Entrée', sortie: 'Sortie', reference: 'Référence' };
 
 /** Noms des écrans choisis sur les étapes (les étapes ne gardent que leur identifiant). */
 async function screenNames(sources: DossierSource[], tool: string): Promise<Map<string, string>> {
@@ -40,9 +48,9 @@ async function screenNames(sources: DossierSource[], tool: string): Promise<Map<
 }
 
 export async function buildDossier(tool: string, version: string, sources: DossierSource[]): Promise<Dossier> {
-    const screens = await screenNames(sources, tool);
+    const [screens, fiche] = await Promise.all([screenNames(sources, tool), loadToolDetail(tool).catch(() => null)]);
     return {
-        tool, version,
+        tool, version, fiche,
         exchanges: toolExchanges(sources.map(s => ({ procId: s.id, title: s.title, rows: s.rows })), tool),
         procedures: sources.map(s => ({
             title: s.title, ref: s.ref,
@@ -60,34 +68,63 @@ export async function buildDossier(tool: string, version: string, sources: Dossi
     };
 }
 
-export function dossierXlsx(d: Dossier): Blob {
-    const wb = XLSX.utils.book_new();
-    const synth = XLSX.utils.json_to_sheet(d.procedures.map(p => ({
-        'Procédure': p.title, 'Réf.': p.ref, [`Étapes avec ${d.tool}`]: p.steps.length,
-        'Acteurs': [...new Set(p.steps.map(s => s.acteur).filter(Boolean))].join(', '),
-        'Autres applicatifs': [...new Set(p.steps.flatMap(s => s.applicatifs.split(/\s*[,;]\s*/)).filter(n => n && n.toLowerCase() !== d.tool.toLowerCase()))].join(', '),
-        'Règles qui le citent': p.regles.length,
-    })));
-    synth['!cols'] = [50, 12, 14, 40, 40, 14].map(w => ({ wch: w }));
-    XLSX.utils.book_append_sheet(wb, synth, 'Synthèse');
-    const steps = XLSX.utils.json_to_sheet(d.procedures.flatMap(p => p.steps.map(s => ({
-        'Procédure': p.title, 'Réf.': p.ref, 'N°': s.id, 'Étape': s.etape, 'Acteur': s.acteur, 'Département': s.departement,
-        'Applicatifs de l’étape': s.applicatifs, 'Description': s.description, 'Déclencheur': s.declencheur, 'Écrans': s.ecrans.join(', '),
-    }))));
-    steps['!cols'] = [40, 12, 6, 40, 24, 24, 28, 70, 30, 30].map(w => ({ wch: w }));
-    XLSX.utils.book_append_sheet(wb, steps, 'Étapes');
-    const rules = XLSX.utils.json_to_sheet(d.procedures.flatMap(p => p.regles.map(r => ({ 'Procédure': p.title, 'Réf.': p.ref, 'Règle de gestion': r }))));
-    rules['!cols'] = [40, 12, 100].map(w => ({ wch: w }));
-    XLSX.utils.book_append_sheet(wb, rules, 'Règles de gestion');
-    const ex = XLSX.utils.json_to_sheet(d.exchanges.flatMap(e => [
-        ...e.together.map(x => ({ 'Applicatif': e.name, 'Nature': 'Même étape', 'Procédure': x.procTitle, 'Étape': x.from, 'Étape suivante': '' })),
-        ...e.outgoing.map(x => ({ 'Applicatif': e.name, 'Nature': `${d.tool} puis ${e.name}`, 'Procédure': x.procTitle, 'Étape': x.from, 'Étape suivante': x.to || '' })),
-        ...e.incoming.map(x => ({ 'Applicatif': e.name, 'Nature': `${e.name} puis ${d.tool}`, 'Procédure': x.procTitle, 'Étape': x.from, 'Étape suivante': x.to || '' })),
-    ]));
-    ex['!cols'] = [24, 24, 40, 40, 40].map(w => ({ wch: w }));
-    XLSX.utils.book_append_sheet(wb, ex, 'Échanges');
-    const out = XLSX.write(wb, { bookType: 'xlsx', type: 'array' }) as ArrayBuffer;
-    return new Blob([out], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+const actorOf = (s: DossierStep) => s.acteur + (s.departement && s.departement !== s.acteur ? ` (${s.departement})` : '');
+
+export function dossierXlsx(d: Dossier): Promise<Blob> {
+    const nSteps = d.procedures.reduce((n, p) => n + p.steps.length, 0);
+    const actors = new Set(d.procedures.flatMap(p => p.steps.map(s => s.acteur).filter(Boolean)));
+    const sub = `${d.version}, édité le ${new Date().toLocaleDateString('fr-FR')}`;
+    const sheets: XSheet[] = [{
+        name: 'Synthèse', title: `Dossier applicatif ${d.tool}`, subtitle: sub,
+        figures: [[String(d.procedures.length), 'procédures'], [String(nSteps), 'étapes'], [String(actors.size), 'acteurs'], [String(d.exchanges.length), 'applicatifs en échange']],
+        columns: [{ header: 'Procédure', width: 46, bold: true }, { header: 'Réf.', width: 16 }, { header: 'Étapes', width: 10, num: true },
+            { header: 'Acteurs', width: 40 }, { header: 'Autres applicatifs', width: 34 }, { header: 'Règles qui le citent', width: 12, num: true }],
+        rows: d.procedures.map(p => [p.title, p.ref, p.steps.length,
+            [...new Set(p.steps.map(s => s.acteur).filter(Boolean))].join(', '),
+            [...new Set(p.steps.flatMap(s => s.applicatifs.split(/\s*[,;]\s*/)).filter(n => n && n.toLowerCase() !== d.tool.toLowerCase()))].join(', '),
+            p.regles.length]),
+    }, {
+        name: 'Étapes', title: `Étapes réalisées avec ${d.tool}`, subtitle: sub,
+        columns: [{ header: 'Procédure', width: 36, bold: true }, { header: 'Réf.', width: 14 }, { header: 'N°', width: 6, num: true }, { header: 'Étape', width: 34 },
+            { header: 'Acteur', width: 26 }, { header: 'Applicatifs de l’étape', width: 22 }, { header: 'Description', width: 70 }, { header: 'Déclencheur', width: 28 }, { header: 'Écrans', width: 24 }],
+        rows: d.procedures.flatMap(p => p.steps.map(s => [p.title, p.ref, Number(s.id) || s.id, s.etape, actorOf(s), s.applicatifs, s.description, s.declencheur, s.ecrans.join(', ')])),
+    }];
+    const f = d.fiche;
+    if (f?.screens.length) sheets.push({
+        name: 'Écrans', title: `Écrans de ${d.tool}`, subtitle: 'Un écran par bloc de lignes, avec ses champs',
+        columns: [{ header: 'Écran', width: 30, bold: true }, { header: 'Description', width: 60 }, { header: 'Champ', width: 30 }, { header: 'Type', width: 14 }, { header: 'Obligatoire', width: 12 }, { header: 'Exemple', width: 22 }],
+        rows: f.screens.flatMap(s => (s.fields.length ? s.fields : [null]).map((fd, i) => [
+            i ? '' : s.name, i ? '' : (s.description || ''), fd?.name || '', fd ? (FIELD_TYPES[fd.field_type] || fd.field_type) : '', fd?.required ? 'Oui' : '', fd?.example_value || ''])),
+    });
+    if (f?.codes.length) sheets.push({
+        name: 'Codes', title: `Codes de ${d.tool}`, subtitle: sub,
+        columns: [{ header: 'Type', width: 14 }, { header: 'Code', width: 30, bold: true }, { header: 'Description', width: 80 }],
+        rows: f.codes.map(c => [CODE_TYPES[c.code_type] || c.code_type, c.code, c.description || '']),
+    });
+    if (f?.business_rules.length) sheets.push({
+        name: 'Règles applicatif', title: `Règles de ${d.tool}`, subtitle: sub,
+        columns: [{ header: 'Type', width: 14 }, { header: 'Règle', width: 36, bold: true }, { header: 'Description', width: 84 }],
+        rows: f.business_rules.map(r => [RULE_TYPES[r.rule_type] || r.rule_type, r.rule, r.description || '']),
+    });
+    if (f?.data_entities.length) sheets.push({
+        name: 'Données', title: `Données de ${d.tool}`, subtitle: sub,
+        columns: [{ header: 'Nature', width: 14 }, { header: 'Donnée', width: 36, bold: true }, { header: 'Description', width: 84 }],
+        rows: f.data_entities.map(x => [NATURES[x.nature] || x.nature, x.name, x.description || '']),
+    });
+    sheets.push({
+        name: 'Règles de gestion', title: `Règles de gestion des procédures qui citent ${d.tool}`, subtitle: sub,
+        columns: [{ header: 'Procédure', width: 40, bold: true }, { header: 'Réf.', width: 14 }, { header: 'Règle de gestion', width: 100 }],
+        rows: d.procedures.flatMap(p => p.regles.map(r => [p.title, p.ref, r])),
+    }, {
+        name: 'Échanges', title: `Échanges de ${d.tool} avec les autres applicatifs`, subtitle: 'Déduits de l’enchaînement des étapes',
+        columns: [{ header: 'Applicatif', width: 24, bold: true }, { header: 'Nature', width: 26 }, { header: 'Procédure', width: 40 }, { header: 'Étape', width: 36 }, { header: 'Étape suivante', width: 36 }],
+        rows: d.exchanges.flatMap(e => [
+            ...e.together.map(x => [e.name, 'Même étape', x.procTitle, x.from, '']),
+            ...e.outgoing.map(x => [e.name, `${d.tool} puis ${e.name}`, x.procTitle, x.from, x.to || '']),
+            ...e.incoming.map(x => [e.name, `${e.name} puis ${d.tool}`, x.procTitle, x.from, x.to || '']),
+        ]),
+    });
+    return xlsxPro(sheets, { title: `Dossier applicatif ${d.tool}` });
 }
 
 const blobToDataUrl = (b: Blob) => new Promise<string>((resolve, reject) => {
@@ -95,21 +132,42 @@ const blobToDataUrl = (b: Blob) => new Promise<string>((resolve, reject) => {
     r.onload = () => resolve(String(r.result)); r.onerror = () => reject(r.error); r.readAsDataURL(b);
 });
 
-export async function dossierWord(d: Dossier, onProgress?: (done: number, total: number) => void): Promise<Blob> {
+export async function dossierWord(d: Dossier, onProgress?: (label: string) => void): Promise<Blob> {
+    const f = d.fiche;
+    const ecrans = [];
+    for (const [i, s] of (f?.screens || []).entries()) {
+        onProgress?.(`Écrans ${i + 1}/${f!.screens.length}…`);
+        const image = s.html ? await screenPng(s.html, f!.tool.design_css).catch(() => null) : null;
+        ecrans.push({ name: s.name, description: s.description, image,
+            fields: s.fields.map(x => ({ name: x.name, field_type: x.field_type, required: x.required, example_value: x.example_value })) });
+    }
     const procedures = [];
     for (const [i, p] of d.procedures.entries()) {
-        onProgress?.(i, d.procedures.length);
+        onProgress?.(`Logigrammes ${i + 1}/${d.procedures.length}…`);
         const png = p.sub.length
             ? await diagramPng({ title: p.title, workflow: p.sub, enrichments: {}, bpmnXml: generateBPMNSimple(p.sub, p.title) }).catch(() => null)
             : null;
         procedures.push({ title: p.title, ref: p.ref, image: png ? await blobToDataUrl(png) : null, steps: p.steps, regles: p.regles });
     }
-    onProgress?.(d.procedures.length, d.procedures.length);
+    onProgress?.('Mise en page…');
     const res = await fetch(API_CONFIG.getFullUrl('/api/tools/dossier-word'), {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
             tool: d.tool, version: d.version, procedures,
-            echanges: d.exchanges.map(e => ({ applicatif: e.name, meme_etape: e.together.length, sortants: e.outgoing.length, entrants: e.incoming.length, procedures: e.procedures })),
+            fiche: f ? {
+                ecrans,
+                codes: f.codes.map(c => ({ type: c.code_type, name: c.code, description: c.description })),
+                regles: f.business_rules.map(r => ({ type: r.rule_type, name: r.rule, description: r.description })),
+                donnees: f.data_entities.map(x => ({ type: x.nature, name: x.name, description: x.description })),
+            } : null,
+            echanges: d.exchanges.map(e => ({
+                applicatif: e.name, meme_etape: e.together.length, sortants: e.outgoing.length, entrants: e.incoming.length, procedures: e.procedures,
+                details: [
+                    ...e.together.map(x => ({ nature: 'Même étape', procedure: x.procTitle, etape: x.from, suivante: '' })),
+                    ...e.outgoing.map(x => ({ nature: `${d.tool} puis ${e.name}`, procedure: x.procTitle, etape: x.from, suivante: x.to || '' })),
+                    ...e.incoming.map(x => ({ nature: `${e.name} puis ${d.tool}`, procedure: x.procTitle, etape: x.from, suivante: x.to || '' })),
+                ],
+            })),
         }),
     });
     if (!res.ok) {
@@ -119,8 +177,8 @@ export async function dossierWord(d: Dossier, onProgress?: (done: number, total:
     return await res.blob();
 }
 
-export async function downloadDossier(kind: 'word' | 'xlsx', d: Dossier, onProgress?: (done: number, total: number) => void) {
+export async function downloadDossier(kind: 'word' | 'xlsx', d: Dossier, onProgress?: (label: string) => void) {
     const base = `Dossier ${d.tool} ${d.version}`;
-    if (kind === 'xlsx') return saveBlob(dossierXlsx(d), fileName(base, 'xlsx'));
+    if (kind === 'xlsx') return saveBlob(await dossierXlsx(d), fileName(base, 'xlsx'));
     return saveBlob(await dossierWord(d, onProgress), fileName(base, 'docx'));
 }
