@@ -26,7 +26,7 @@ LIGNE = "CFCFCF"      # filets entre lignes
 ZEBRE = None          # pas de lignes alternées : des filets suffisent
 FOND_DOUX = "EAF4F6"
 
-TITRE = "Georgia"     # titres : une vraie typographie de document
+TITRE = "Arial"       # titres : même police que le texte, comme les procédures du client (format CIH)
 CORPS = "Arial"       # texte et tableaux : neutre, présent sur tous les postes
 
 
@@ -157,10 +157,10 @@ class ProDoc:
         normal.font.name = CORPS; normal.font.size = Pt(10); normal.font.color.rgb = rgb(ENCRE)
         _font(normal, CORPS)
         pf = normal.paragraph_format; pf.space_after = Pt(5); pf.line_spacing = 1.2
-        for name, size, before, after in (("Heading 1", 18, 6, 10), ("Heading 2", 13.5, 16, 6), ("Heading 3", 11, 12, 4)):
+        for name, size, before, after in (("Heading 1", 16, 6, 10), ("Heading 2", 12.5, 16, 6), ("Heading 3", 10.5, 12, 4)):
             s = st[name]
             s.font.name = TITRE if name != "Heading 3" else CORPS
-            s.font.size = Pt(size); s.font.bold = name != "Heading 1"; s.font.italic = False
+            s.font.size = Pt(size); s.font.bold = True; s.font.italic = False
             s.font.color.rgb = rgb(ENCRE)
             _font(s, TITRE if name != "Heading 3" else CORPS)
             s.paragraph_format.space_before = Pt(before); s.paragraph_format.space_after = Pt(after)

@@ -132,7 +132,7 @@ export async function diagramSvg(p: ExportableProcedure): Promise<string> {
         polishForDocument(viewer.get('elementRegistry') as Registry);
         const { svg } = await viewer.saveSVG();
         // les styles du rendu vivent dans la page : on les embarque dans l'image
-        return svg.replace(/<svg([^>]*)>/, `<svg$1><style>text{font-family:"Segoe UI",Arial,Helvetica,sans-serif}${PM_DIAGRAM_CSS}${DOC_DIAGRAM_CSS}</style>`);
+        return svg.replace(/<svg([^>]*)>/, `<svg$1><style>${PM_DIAGRAM_CSS}${DOC_DIAGRAM_CSS}</style>`);
     } finally {
         viewer.destroy();
         host.remove();

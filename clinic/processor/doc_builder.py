@@ -275,7 +275,7 @@ class DocumentBuilder:
 
         p_nom = cell_left.add_paragraph()
         p_nom.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        _run(p_nom, metadata.get('nom', 'Procédure'), size=18, color=BLACK, name='Georgia')
+        _run(p_nom, metadata.get('nom', 'Procédure'), size=18, color=BLACK, name='Arial')
 
         # Colonne droite : Réf / Version / Dates
         cell_left.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
