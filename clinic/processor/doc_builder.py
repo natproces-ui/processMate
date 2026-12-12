@@ -90,7 +90,7 @@ def _set_col_width(table, col_idx: int, width_cm: float):
         tcW.set(qn('w:type'), 'dxa')
 
 
-def _run(paragraph, text, bold=False, size=10, color=None, italic=False, name='Arial'):
+def _run(paragraph, text, bold=False, size=11, color=None, italic=False, name='Arial'):
     r = paragraph.add_run(text)
     r.font.name = name
     r.font.size = Pt(size)
@@ -125,7 +125,7 @@ class DocumentBuilder:
 
         normal = styles['Normal']
         normal.font.name = 'Arial'
-        normal.font.size = Pt(10)
+        normal.font.size = Pt(11)
         normal.font.color.rgb = BLACK
         normal.paragraph_format.line_spacing_rule = WD_LINE_SPACING.MULTIPLE
         normal.paragraph_format.line_spacing = 1.15
@@ -134,7 +134,7 @@ class DocumentBuilder:
         # H1 — fond #0099CC, texte blanc (style TOC)
         h1 = styles['Heading 1']
         h1.font.name = 'Arial'
-        h1.font.size = Pt(11)
+        h1.font.size = Pt(12)
         h1.font.bold = True
         h1.font.color.rgb = WHITE
         h1.paragraph_format.space_before = Pt(10)
@@ -144,7 +144,7 @@ class DocumentBuilder:
         # H2 — fond #BFBFBF, texte noir
         h2 = styles['Heading 2']
         h2.font.name = 'Arial'
-        h2.font.size = Pt(10)
+        h2.font.size = Pt(11)
         h2.font.bold = True
         h2.font.color.rgb = BLACK
         h2.paragraph_format.space_before = Pt(8)
@@ -156,7 +156,7 @@ class DocumentBuilder:
         except KeyError:
             h3 = styles.add_style('Heading 3', WD_STYLE_TYPE.PARAGRAPH)
         h3.font.name = 'Arial'
-        h3.font.size = Pt(10)
+        h3.font.size = Pt(11)
         h3.font.bold = True
         h3.font.color.rgb = BLACK
         h3.paragraph_format.space_before = Pt(8)
@@ -220,7 +220,7 @@ class DocumentBuilder:
         tabs.add_tab_stop(Inches(6.5), WD_TAB_ALIGNMENT.CLEAR)
         tabs.add_tab_stop(Cm(16), WD_TAB_ALIGNMENT.RIGHT)
         if ref:
-            _run(hp, f"\t{ref}", size=8.5, color=grey)
+            _run(hp, f"\t{ref}", size=9.5, color=grey)
         _para_border_bottom(hp, BORDER_LIGHT, 4)
         # pied de page comme le modèle CIH : nom de la procédure à gauche, numéro de page à droite
         for sp in (sec.footer, sec.first_page_footer):
@@ -229,17 +229,17 @@ class DocumentBuilder:
             ftabs.add_tab_stop(Inches(3.25), WD_TAB_ALIGNMENT.CLEAR)
             ftabs.add_tab_stop(Inches(6.5), WD_TAB_ALIGNMENT.CLEAR)
             ftabs.add_tab_stop(Cm(16), WD_TAB_ALIGNMENT.RIGHT)
-            _run(fp, metadata.get('nom') or 'Procédure', size=8.5, color=grey)
-            _run(fp, "\tPage ", size=8.5, color=grey)
+            _run(fp, metadata.get('nom') or 'Procédure', size=9.5, color=grey)
+            _run(fp, "\tPage ", size=9.5, color=grey)
             r = _field(fp, "PAGE", "1"); r.font.size = Pt(8.5); r.font.color.rgb = grey
-            _run(fp, " sur ", size=8.5, color=grey)
+            _run(fp, " sur ", size=9.5, color=grey)
             r = _field(fp, "NUMPAGES", "1"); r.font.size = Pt(8.5); r.font.color.rgb = grey
         settings = self.doc.settings.element
         upd = OxmlElement('w:updateFields'); upd.set(qn('w:val'), 'true'); settings.append(upd)
 
     def _empty(self, text: str = "Sans objet."):
         p = self.doc.add_paragraph()
-        _run(p, text, size=9, color=GREY_TEXT)
+        _run(p, text, size=10, color=GREY_TEXT)
 
     # ── 1. Header ────────────────────────────────────────────────────────────
 
@@ -288,8 +288,8 @@ class DocumentBuilder:
         ]):
             p = cell_right.paragraphs[0] if i == 0 else cell_right.add_paragraph()
             p.paragraph_format.space_after = Pt(2)
-            _run(p, label, size=9, color=GREY_TEXT)
-            _run(p, str(metadata.get(key) or ''), size=9, bold=True)
+            _run(p, label, size=10.5, color=GREY_TEXT)
+            _run(p, str(metadata.get(key) or ''), size=10.5, bold=True)
 
         # Largeurs : 60% / 40%
         total_cm = 16.0
@@ -429,7 +429,7 @@ class DocumentBuilder:
             p.add_run().add_picture(io.BytesIO(image_data), width=width, height=height)
             cap = self.doc.add_paragraph()
             cap.alignment = WD_ALIGN_PARAGRAPH.CENTER
-            _run(cap, "Logigramme de la procédure", size=9, color=GREY_TEXT)
+            _run(cap, "Logigramme de la procédure", size=10, color=GREY_TEXT)
             logger.info(f"✅ Logigramme inséré ({len(image_data)} bytes)")
         except Exception as e:
             logger.error(f"❌ Erreur logigramme : {e}")
@@ -489,7 +489,8 @@ class DocumentBuilder:
                 if enrichment.get(key):
                     indicateurs.append(f"{label} : {enrichment[key]}")
         # format CIH : tableau Acteur / Description, applicatif et indicateurs sous le tableau
-        rows = [("Acteur :", [f"{acteur} - {dept}" if dept and dept != acteur else acteur]),
+        # le service n'est ajouté que s'il n'est pas déjà dans le nom de l'acteur (« Chargé d'affaires - Agence »)
+        rows = [("Acteur :", [f"{acteur} - {dept}" if dept and dept.lower() not in acteur.lower() else acteur]),
                 (f"{label_desc} :", self._build_description(step, enrichment))]
 
         table = self.doc.add_table(rows=len(rows), cols=2)
@@ -497,10 +498,10 @@ class DocumentBuilder:
         _set_table_borders(table, color=BORDER_TABLE, sz=4)
         for i, (label, lines) in enumerate(rows):
             c_lbl, c_val = table.cell(i, 0), table.cell(i, 1)
-            _set_cell_bg(c_lbl, 'E7E6E6')
+            _set_cell_bg(c_lbl, 'D9D9D9')  # gris Word « plus sombre 15 % » : le E7E6E6 du modèle est trop pâle
             c_lbl.vertical_alignment = WD_ALIGN_VERTICAL.CENTER if i else WD_ALIGN_VERTICAL.TOP
             c_val.vertical_alignment = WD_ALIGN_VERTICAL.TOP
-            _run(c_lbl.paragraphs[0], label, size=9.5)
+            _run(c_lbl.paragraphs[0], label, size=11)
             for j, line in enumerate(lines):
                 pv = c_val.paragraphs[0] if j == 0 else c_val.add_paragraph()
                 if line.startswith('• '):
@@ -509,7 +510,7 @@ class DocumentBuilder:
                     except Exception:
                         pass
                     line = line[2:]
-                _run(pv, line, size=9.5)
+                _run(pv, line, size=11)
             _cant_split(table.rows[i])
             if i < len(rows) - 1:
                 for c in (c_lbl, c_val):
@@ -528,7 +529,7 @@ class DocumentBuilder:
             last.paragraph_format.keep_with_next = True
             p = self.doc.add_paragraph(); p.paragraph_format.space_after = Pt(0)
             k, v = line.split(" : ", 1)
-            _run(p, f"{k} : ", size=9.5); _run(p, v, size=9.5)
+            _run(p, f"{k} : ", size=11); _run(p, v, size=11)
             last = p
         self.doc.add_paragraph().paragraph_format.space_after = Pt(2)
 
@@ -598,7 +599,7 @@ class DocumentBuilder:
         p = self.doc.add_paragraph(style='Heading 1')
         p.alignment = WD_ALIGN_PARAGRAPH.LEFT
         _set_para_bg(p, '0099CC')
-        _run(p, text, bold=True, size=11, color=WHITE)
+        _run(p, text, bold=True, size=12, color=WHITE)
         return p
 
     def _add_h2(self, text: str):
@@ -607,5 +608,5 @@ class DocumentBuilder:
         p.alignment = WD_ALIGN_PARAGRAPH.LEFT
         _set_para_bg(p, 'BFBFBF')
         _para_border_bottom(p, '0099CC', 6)   # filet bleu sous le bandeau gris, comme le modèle CIH
-        _run(p, text, bold=True, size=10, color=BLACK)
+        _run(p, text, bold=True, size=11, color=BLACK)
         return p
