@@ -29,7 +29,7 @@ WHITE         = RGBColor(255, 255, 255)
 BLACK         = RGBColor(0x1A, 0x1A, 0x1A)   # texte presque noir
 GREY_TEXT     = RGBColor(0x4D, 0x4D, 0x4D)   # secondaire : gris foncé lisible
 BORDER_LIGHT  = 'E7E6E6'                 # bordures tableau header
-BORDER_TABLE  = 'A6A6A6'                 # bordures tableaux opérations
+BORDER_TABLE  = '404040'                 # bordures tableaux opérations
 
 
 def _set_cell_bg(cell, hex_color: str):
@@ -219,14 +219,18 @@ class DocumentBuilder:
         tabs.add_tab_stop(Inches(3.25), WD_TAB_ALIGNMENT.CLEAR)
         tabs.add_tab_stop(Inches(6.5), WD_TAB_ALIGNMENT.CLEAR)
         tabs.add_tab_stop(Cm(16), WD_TAB_ALIGNMENT.RIGHT)
-        _run(hp, metadata.get('nom') or 'Procédure', size=8.5, color=grey)
         if ref:
             _run(hp, f"\t{ref}", size=8.5, color=grey)
         _para_border_bottom(hp, BORDER_LIGHT, 4)
+        # pied de page comme le modèle CIH : nom de la procédure à gauche, numéro de page à droite
         for sp in (sec.footer, sec.first_page_footer):
             fp = sp.paragraphs[0]
-            fp.alignment = WD_ALIGN_PARAGRAPH.RIGHT
-            _run(fp, "Page ", size=8.5, color=grey)
+            ftabs = fp.paragraph_format.tab_stops
+            ftabs.add_tab_stop(Inches(3.25), WD_TAB_ALIGNMENT.CLEAR)
+            ftabs.add_tab_stop(Inches(6.5), WD_TAB_ALIGNMENT.CLEAR)
+            ftabs.add_tab_stop(Cm(16), WD_TAB_ALIGNMENT.RIGHT)
+            _run(fp, metadata.get('nom') or 'Procédure', size=8.5, color=grey)
+            _run(fp, "\tPage ", size=8.5, color=grey)
             r = _field(fp, "PAGE", "1"); r.font.size = Pt(8.5); r.font.color.rgb = grey
             _run(fp, " sur ", size=8.5, color=grey)
             r = _field(fp, "NUMPAGES", "1"); r.font.size = Pt(8.5); r.font.color.rgb = grey
@@ -307,18 +311,18 @@ class DocumentBuilder:
         perimeter = metadata.get('perimeter', '')
         self.doc.add_paragraph(perimeter) if perimeter else self._empty("À compléter.")
 
-        self._add_h2("Acteurs")
+        self._add_h2("Responsabilités")
         internes = metadata.get('responsabilites_internes', [])
         externes = metadata.get('responsabilites_externes', [])
         if internes:
             bp = self.doc.add_paragraph(style='List Bullet')
-            _run(bp, "Internes")
+            _run(bp, "Acteurs internes :", bold=True)
             for actor in internes:
                 sp = self.doc.add_paragraph(style='List Bullet 2')
                 _run(sp, actor)
         if externes:
             bp = self.doc.add_paragraph(style='List Bullet')
-            _run(bp, "Externes")
+            _run(bp, "Acteurs externes :", bold=True)
             for actor in externes:
                 sp = self.doc.add_paragraph(style='List Bullet 2')
                 _run(sp, actor)
@@ -460,7 +464,7 @@ class DocumentBuilder:
         p_title = self.doc.add_paragraph()
         p_title.paragraph_format.space_before = Pt(10)
         p_title.paragraph_format.keep_with_next = True
-        _run(p_title, f"{number}.  ", bold=True, color=BLUE_H1)
+        _run(p_title, f"{number}.  ", bold=True)
         _run(p_title, step['étape'], bold=True)
 
         # Élément déclencheur
@@ -472,8 +476,8 @@ class DocumentBuilder:
         if declencheur:
             p_dec = self.doc.add_paragraph()
             p_dec.paragraph_format.keep_with_next = True
-            _run(p_dec, "Élément déclencheur : ", size=9, color=GREY_TEXT)
-            _run(p_dec, declencheur, size=9)
+            _run(p_dec, "Élément déclencheur", bold=True)
+            _run(p_dec, f" : {declencheur}")
 
         acteur = step.get('acteur', '')
         dept = step.get('département', '')
@@ -484,22 +488,19 @@ class DocumentBuilder:
             for label, key in [("Durée estimée", 'duree_estimee'), ("Fréquence", 'frequence'), ("KPI", 'kpi')]:
                 if enrichment.get(key):
                     indicateurs.append(f"{label} : {enrichment[key]}")
-        rows = [("Acteur", [f"{acteur}, {dept}" if dept and dept != acteur else acteur]),
-                (label_desc, self._build_description(step, enrichment))]
-        if outil:
-            rows.append(("Applicatif", [outil]))
-        if indicateurs:
-            rows.append(("Indicateurs", indicateurs))
+        # format CIH : tableau Acteur / Description, applicatif et indicateurs sous le tableau
+        rows = [("Acteur :", [f"{acteur} - {dept}" if dept and dept != acteur else acteur]),
+                (f"{label_desc} :", self._build_description(step, enrichment))]
 
-        # Tableau libellé | contenu (format CIH), d'un seul tenant
         table = self.doc.add_table(rows=len(rows), cols=2)
         table.style = 'Table Grid'
         _set_table_borders(table, color=BORDER_TABLE, sz=4)
         for i, (label, lines) in enumerate(rows):
             c_lbl, c_val = table.cell(i, 0), table.cell(i, 1)
-            _set_cell_bg(c_lbl, 'F2F2F2')
-            c_lbl.vertical_alignment = c_val.vertical_alignment = WD_ALIGN_VERTICAL.TOP
-            _run(c_lbl.paragraphs[0], label, bold=True, size=9.5)
+            _set_cell_bg(c_lbl, 'E7E6E6')
+            c_lbl.vertical_alignment = WD_ALIGN_VERTICAL.CENTER if i else WD_ALIGN_VERTICAL.TOP
+            c_val.vertical_alignment = WD_ALIGN_VERTICAL.TOP
+            _run(c_lbl.paragraphs[0], label, size=9.5)
             for j, line in enumerate(lines):
                 pv = c_val.paragraphs[0] if j == 0 else c_val.add_paragraph()
                 if line.startswith('• '):
@@ -521,6 +522,15 @@ class DocumentBuilder:
         total_cm = 16.0
         _set_col_width(table, 0, total_cm * 0.20)
         _set_col_width(table, 1, total_cm * 0.80)
+
+        last = table.rows[-1].cells[1].paragraphs[-1]
+        for line in ([f"Applicatif : {outil}"] if outil else []) + indicateurs:
+            last.paragraph_format.keep_with_next = True
+            p = self.doc.add_paragraph(); p.paragraph_format.space_after = Pt(0)
+            k, v = line.split(" : ", 1)
+            _run(p, f"{k} : ", size=9.5); _run(p, v, size=9.5)
+            last = p
+        self.doc.add_paragraph().paragraph_format.space_after = Pt(2)
 
     def _build_description(self, step, enrichment):
         lines = []
@@ -596,5 +606,6 @@ class DocumentBuilder:
         p = self.doc.add_paragraph(style='Heading 2')
         p.alignment = WD_ALIGN_PARAGRAPH.LEFT
         _set_para_bg(p, 'BFBFBF')
+        _para_border_bottom(p, '0099CC', 6)   # filet bleu sous le bandeau gris, comme le modèle CIH
         _run(p, text, bold=True, size=10, color=BLACK)
         return p
