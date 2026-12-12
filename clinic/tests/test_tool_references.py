@@ -244,3 +244,8 @@ class DossierWordTest(unittest.TestCase):
         self.assertIn("Gère les engagements par signature.", text)
         for v in ("Responsable métier", "Direction des opérations", "Cycle de vie", "En service", "Éditeur X"):
             self.assertIn(v, cells)
+        # annexe : inventaire de reprise, une référence par élément, couverture cible à remplir
+        self.assertIn("Annexe. Inventaire de reprise", text)
+        for v in ("E01", "Événement Ouverture", "1 champ, dont 1 obligatoire\nMontant", "C01", "MT700",
+                  "G01", "Toute ouverture est saisie dans TI+.", "I01", "Couverture cible"):
+            self.assertIn(v, cells)

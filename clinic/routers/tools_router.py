@@ -290,6 +290,49 @@ def _plural(n: int, word: str) -> str:
     return f"{n} {word}{'s' if n > 1 else ''}"
 
 
+def _usage(pairs) -> str:
+    """« 3 étapes, 2 procédures » : où un élément sert, en chiffres."""
+    if not pairs:
+        return ""
+    procs = {p.title for p, _ in pairs}
+    return f"{_plural(len(pairs), 'étape')}, {_plural(len(procs), 'procédure')}"
+
+
+def _inventaire_reprise(body, usages: dict, ops: dict) -> list:
+    """Ce qu'un système cible devra reprendre de l'applicatif, par nature, avec une référence par élément.
+    Tout vient du dossier (fiche et procédures) ; la couverture cible reste vide : elle se décide en atelier."""
+    fiche = body.fiche or DossierFiche()
+    groupes = []
+
+    def groupe(title: str, prefix: str, rows: list):
+        groupes.append((title, [[f"{prefix}{i:02d}", *r, ""] for i, r in enumerate(rows, 1)]))
+
+    ecrans = []
+    for e in fiche.ecrans:
+        req = sum(1 for f in e.fields if f.required)
+        detail = _plural(len(e.fields), "champ") + (f", dont {req} obligatoire{'s' if req > 1 else ''}" if req else "")
+        if e.fields:
+            detail += "\n" + ", ".join(f.name for f in e.fields)
+        ecrans.append([e.name, detail, _usage(usages.get(e.name, []))])
+    groupe("Écrans et champs", "E", ecrans)
+    groupe("Opérations sans écran décrit", "O",
+           [[label, "Dans : " + ", ".join(sorted(ps)), _plural(len(ps), "procédure")]
+            for label, ps in sorted(ops.items(), key=lambda kv: (-len(kv[1]), kv[0]))])
+    groupe("Codes", "C", [[f"{c.name}", " : ".join(x for x in (_TYPES_CODE.get(c.type, c.type), c.description or "") if x), ""]
+                          for c in fiche.codes])
+    groupe("Règles propres à l'applicatif", "R",
+           [[x.name, " : ".join(v for v in (_TYPES_REGLE.get(x.type, x.type), x.description or "") if v), ""] for x in fiche.regles])
+    groupe("Règles de gestion des procédures", "G",
+           [[p.title, r, ""] for p in body.procedures for r in p.regles])
+    groupe("Données", "D", [[x.name, " : ".join(v for v in (_NATURES.get(x.type, x.type), x.description or "") if v), ""] for x in fiche.donnees])
+    groupe("Interfaces", "I", [[e.applicatif, ", ".join(v for v in (
+        f"{_plural(e.meme_etape, 'étape')} en commun" if e.meme_etape else "",
+        f"{e.sortants} passage{'s' if e.sortants > 1 else ''} vers {e.applicatif}" if e.sortants else "",
+        f"{e.entrants} passage{'s' if e.entrants > 1 else ''} depuis {e.applicatif}" if e.entrants else "") if v),
+        _plural(e.procedures, "procédure")] for e in body.echanges])
+    return [(t, rows) for t, rows in groupes if rows]
+
+
 @router.post("/dossier-word")
 def dossier_word(body: DossierBody):
     """Dossier Word d'un applicatif, prêt à remettre. Il répond, dans l'ordre, aux questions qu'on se pose sur un
@@ -471,6 +514,19 @@ def dossier_word(body: DossierBody):
         if p.regles:
             d.h3(f"Règles de gestion qui citent {tool}")
             d.bullets(p.regles)
+
+    # ── Annexe : inventaire de reprise ─────────────────────────────────────────
+    groupes = _inventaire_reprise(body, usages, ops)
+    if groupes:
+        d.h1("Annexe. Inventaire de reprise")
+        total = sum(len(rows) for _, rows in groupes)
+        d.para(f"Ce qu'un système cible devra reprendre de {tool} : {_plural(total, 'élément')}, relevés dans la fiche "
+               "de l'applicatif et dans les procédures. La colonne « Couverture cible » se remplit en atelier : "
+               "Standard, Paramétrage, Développement, Changement de procédure ou Abandon.")
+        for t, rows in groupes:
+            d.h2(t)
+            d.table(["Réf.", "Élément", "À reprendre", "Utilisé dans", "Couverture cible"], rows,
+                    [1.3, 4, 6.4, 3, 2.3], size=9)
 
     name = "".join(c if (c.isascii() and c.isalnum()) or c in " -_+" else " " for c in tool).strip() or "applicatif"
     return Response(d.bytes(), media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",

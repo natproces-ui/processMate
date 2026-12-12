@@ -125,7 +125,49 @@ export function dossierXlsx(d: Dossier): Promise<Blob> {
             ...e.incoming.map(x => [e.name, `${e.name} puis ${d.tool}`, x.procTitle, x.from, x.to || '']),
         ]),
     });
+    const reprise = repriseRows(d);
+    if (reprise.length) sheets.push({
+        name: 'Reprise', title: `Inventaire de reprise de ${d.tool}`,
+        subtitle: 'Couverture cible à remplir en atelier : Standard, Paramétrage, Développement, Changement de procédure ou Abandon',
+        columns: [{ header: 'Réf.', width: 7 }, { header: 'Nature', width: 22 }, { header: 'Élément', width: 32, bold: true },
+            { header: 'À reprendre', width: 70 }, { header: 'Utilisé dans', width: 26 }, { header: 'Couverture cible', width: 22 }, { header: 'Commentaire', width: 40 }],
+        rows: reprise,
+    });
     return xlsxPro(sheets, { title: `Dossier applicatif ${d.tool}` });
+}
+
+const plural = (n: number, w: string) => `${n} ${w}${n > 1 ? 's' : ''}`;
+
+/** Inventaire de reprise : ce qu'un système cible devra reprendre, une référence par élément (même contenu que
+ *  l'annexe du dossier Word). La couverture cible reste vide : elle se décide en atelier. */
+function repriseRows(d: Dossier): string[][] {
+    const out: string[][] = [];
+    const add = (prefix: string, nature: string, rows: [string, string, string][]) =>
+        rows.forEach((r, i) => out.push([`${prefix}${String(i + 1).padStart(2, '0')}`, nature, ...r, '', '']));
+    const f = d.fiche;
+    const steps = d.procedures.flatMap(p => p.steps.map(s => ({ p, s })));
+    const usage = (pairs: { p: DossierProcedure }[]) => pairs.length
+        ? `${plural(pairs.length, 'étape')}, ${plural(new Set(pairs.map(x => x.p.title)).size, 'procédure')}` : '';
+    add('E', 'Écran', (f?.screens || []).map(e => {
+        const req = e.fields.filter(x => x.required).length;
+        const detail = plural(e.fields.length, 'champ') + (req ? `, dont ${req} obligatoire${req > 1 ? 's' : ''}` : '')
+            + (e.fields.length ? ` : ${e.fields.map(x => x.name).join(', ')}` : '');
+        return [e.name, detail, usage(steps.filter(x => x.s.ecrans.includes(e.name)))];
+    }));
+    const ops = new Map<string, Set<string>>();
+    steps.filter(x => !x.s.ecrans.length).forEach(x => ops.set(x.s.etape, (ops.get(x.s.etape) || new Set()).add(x.p.title)));
+    add('O', 'Opération sans écran', [...ops].sort((a, b) => b[1].size - a[1].size || a[0].localeCompare(b[0]))
+        .map(([label, ps]) => [label, `Dans : ${[...ps].sort().join(', ')}`, plural(ps.size, 'procédure')]));
+    add('C', 'Code', (f?.codes || []).map(c => [c.code, [CODE_TYPES[c.code_type] || c.code_type, c.description].filter(Boolean).join(' : '), '']));
+    add('R', 'Règle de l’applicatif', (f?.business_rules || []).map(r => [r.rule, [RULE_TYPES[r.rule_type] || r.rule_type, r.description].filter(Boolean).join(' : '), '']));
+    add('G', 'Règle de gestion', d.procedures.flatMap(p => p.regles.map(r => [p.title, r, ''] as [string, string, string])));
+    add('D', 'Donnée', (f?.data_entities || []).map(x => [x.name, [NATURES[x.nature] || x.nature, x.description].filter(Boolean).join(' : '), '']));
+    add('I', 'Interface', d.exchanges.map(e => [e.name, [
+        e.together.length ? `${plural(e.together.length, 'étape')} en commun` : '',
+        e.outgoing.length ? `${plural(e.outgoing.length, 'passage')} vers ${e.name}` : '',
+        e.incoming.length ? `${plural(e.incoming.length, 'passage')} depuis ${e.name}` : '',
+    ].filter(Boolean).join(', '), plural(e.procedures, 'procédure')]));
+    return out;
 }
 
 const blobToDataUrl = (b: Blob) => new Promise<string>((resolve, reject) => {
