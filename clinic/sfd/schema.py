@@ -116,6 +116,8 @@ class Acteur(BaseModel):
 class FluxEtape(BaseModel):
     numero: int
     description: str
+    ecran: str = ""          # nom exact d'un écran de la spécification, s'il y en a un
+    source: str = ""         # étape de procédure d'origine (« P07-12 »)
 
 
 class CasUtilisation(BaseModel):
@@ -135,6 +137,8 @@ class Fonction(BaseModel):
     nom: str
     priorite: str = "Moyenne"
     description: str = ""
+    etapes_sources: CoercedStrList = Field(default_factory=list)   # « P07-12 » : procédure P07, étape 12
+    origine: str = ""
     donnees_entree: CoercedStrList = Field(default_factory=list)
     donnees_sortie: CoercedStrList = Field(default_factory=list)
     regles_gestion_ids: CoercedStrList = Field(default_factory=list)
@@ -148,11 +152,24 @@ class Module(BaseModel):
     fonctions: List[Fonction] = Field(default_factory=list)
 
 
+class ConditionRegle(BaseModel):
+    """Forme exécutable d'une règle, pour le prototype : « si Montant >= 100000 MAD alors Cours négocié obligatoire »."""
+    champ: str = ""
+    operateur: str = ""      # >=, >, <=, <, =, ≠, renseigné, vide
+    valeur: str = ""
+    unite: str = ""
+    effet: str = ""          # ce qui s'applique alors, en clair
+    champ_cible: str = ""    # champ concerné par l'effet, s'il y en a un
+
+
 class RegleGestion(BaseModel):
     id: str
     description: str
     type: str = "validation"
     fonctions_concernees: CoercedStrList = Field(default_factory=list)
+    sources: CoercedStrList = Field(default_factory=list)   # étapes, règle de la fiche, règle de procédure
+    origine: str = ""
+    condition: Optional[ConditionRegle] = None
 
 
 class SpecificationDonnee(BaseModel):
@@ -211,12 +228,50 @@ class MatriceTracabilite(BaseModel):
 SanitizedMermaid = Annotated[str, BeforeValidator(_sanitize_mermaid)]
 
 
+class MessageSequence(BaseModel):
+    de: str
+    vers: str
+    texte: str
+    retour: bool = False
+
+
+class NoeudSchema(BaseModel):
+    id: str
+    libelle: str
+    forme: str = "action"    # action | decision | debut | fin
+
+
+class LienSchema(BaseModel):
+    de: str
+    vers: str
+    libelle: str = ""
+
+
 class SchemaConceptuel(BaseModel):
     id: str
     titre: str
-    type: str = "flux"
-    mermaid_code: SanitizedMermaid
+    type: str = "flux"       # sequence | decision | flux
+    mermaid_code: SanitizedMermaid = ""   # anciennes spécifications ; les nouvelles sont structurées
     description: str = ""
+    participants: CoercedStrList = Field(default_factory=list)
+    messages: List[MessageSequence] = Field(default_factory=list)
+    noeuds: List[NoeudSchema] = Field(default_factory=list)
+    liens: List[LienSchema] = Field(default_factory=list)
+
+
+class Exigence(BaseModel):
+    domaine: str
+    enonce: str
+    source: str = ""
+    origine: str = ""
+
+
+class SourceProcedure(BaseModel):
+    """Correspondance des codes cités (« P07 ») avec les procédures, figée à la génération."""
+    code: str
+    titre: str
+    ref: str = ""
+    workflow_id: str = ""
 
 
 class SFDDocument(BaseModel):
@@ -234,3 +289,5 @@ class SFDDocument(BaseModel):
     matrice_tracabilite: List[MatriceTracabilite] = Field(default_factory=list)
     schemas_conceptuels: List[SchemaConceptuel] = Field(default_factory=list)
     glossaire: Dict[str, str] = Field(default_factory=dict)
+    exigences: List[Exigence] = Field(default_factory=list)
+    sources: List[SourceProcedure] = Field(default_factory=list)

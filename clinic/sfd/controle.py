@@ -129,6 +129,13 @@ def _references(sfd: SFDDocument, r: Rapport):
     for uc in sfd.cas_utilisation:
         if uc.acteur_principal and uc.acteur_principal not in act and norm(uc.acteur_principal) not in act:
             r.add(ECART, "Cas d'utilisation", f"{uc.id} : acteur « {uc.acteur_principal} » absent de la liste des acteurs.", uc.id)
+    if sfd.sources:
+        connues = {s.code for s in sfd.sources}
+        for m in sfd.modules:
+            for f in m.fonctions:
+                for ref in f.etapes_sources:
+                    if ref.split("-")[0] not in connues:
+                        r.add(ECART, "Modules et fonctions", f"{f.id} cite l'étape « {ref} », qui ne correspond à aucune procédure source.", f.id)
     for t in sfd.matrice_tracabilite:
         for i in t.fonctions_couvrant:
             if i not in fn:
@@ -169,8 +176,21 @@ def etapes_citees(texte: str) -> List[str]:
 
 
 def couverture(sfd: SFDDocument, faits: Faits) -> Dict[Tuple[str, str], List[str]]:
-    """(titre de procédure, n° d'étape) -> fonctions qui la couvrent, d'après la traçabilité et les fonctions."""
+    """(titre de procédure, n° d'étape) -> fonctions qui la couvrent. Spécifications récentes : les étapes que
+    chaque fonction cite (« P07-12 », codes figés dans sfd.sources). Anciennes : lecture du texte des fonctions."""
     cov: Dict[Tuple[str, str], List[str]] = {}
+    if sfd.sources and any(f.etapes_sources for m in sfd.modules for f in m.fonctions):
+        titres = {s.code: s.titre for s in sfd.sources}
+        for m in sfd.modules:
+            for f in m.fonctions:
+                for ref in f.etapes_sources:
+                    code, _, num = ref.strip().partition("-")
+                    if code in titres and num:
+                        k = (titres[code], num.strip())
+                        cov.setdefault(k, [])
+                        if f.id not in cov[k]:
+                            cov[k].append(f.id)
+        return cov
     sources = [(t.id_besoin_source + " " + t.description_besoin, t.fonctions_couvrant) for t in sfd.matrice_tracabilite]
     sources += [(f.description, [f.id]) for m in sfd.modules for f in m.fonctions]
     for texte, fonctions in sources:
@@ -213,8 +233,23 @@ def _compact(s: str) -> str:
     return re.sub(r"[\s  ]+", "", (s or "").lower())
 
 
+_MULTIPLE = re.compile(r"(?<![\w.])(\d{1,3}(?:[  .]\d{3})+|\d+(?:[.,]\d+)?)\s*(milliards?|millions?|Mds?|M|k|K)?(?![\w])")
+_FACTEURS = {"k": 1e3, "m": 1e6, "million": 1e6, "millions": 1e6, "md": 1e9, "mds": 1e9, "milliard": 1e9, "milliards": 1e9}
+
+
+def _valeur(nombre: str, multiple: str = "") -> float:
+    """« 10 000 000 », « 10 M », « 10M », « 10 millions » valent tous 1e7 ; « 99,9 » et « 99.9 » valent 99.9."""
+    n = re.sub(r"[  .]", "", nombre) if re.search(r"\d[  .]\d{3}", nombre) else nombre.replace(",", ".")
+    return float(n) * _FACTEURS.get((multiple or "").lower(), 1)
+
+
+def _valeurs(texte: str) -> set:
+    return {round(_valeur(m.group(1), m.group(2) or ""), 6) for m in _MULTIPLE.finditer(texte or "")}
+
+
 def _chiffres(sfd: SFDDocument, faits: Faits, r: Rapport):
     source = _compact(faits.texte)
+    valeurs_source = _valeurs(faits.texte)   # même valeur écrite autrement dans les sources (10M MAD, 99.9%)
     textes: List[Tuple[str, str, str]] = []
     for x in sfd.regles_gestion:
         textes.append(("Règles de gestion", x.id, x.description))
@@ -231,6 +266,10 @@ def _chiffres(sfd: SFDDocument, faits: Faits, r: Rapport):
             if not unite and float(valeur.replace(",", ".")) < 1000:
                 continue   # numéros d'étape, quantités courantes : seuls les seuils et les chiffres avec unité comptent
             if valeur in source or _compact(nombre + unite) in source:
+                continue
+            multiple = unite if unite in ("M", "k", "K") else ""
+            v = round(_valeur(nombre, multiple), 6)
+            if (v >= 1000 or unite == "%") and v in valeurs_source:   # petits nombres : trop courants pour valoir preuve
                 continue
             cle = (ref, nombre + unite)
             if cle in vus:

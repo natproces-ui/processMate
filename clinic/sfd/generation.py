@@ -181,7 +181,7 @@ OBJECTIF : Produire une spécification exhaustive centrée sur ces flux spécifi
 - Les enrichissements (descriptif, applicatif, déclencheur, durée, KPI) sont intégrés dans les données d'entrée/sortie et les contraintes
 - Les GATEWAYS (ExclusiveGateway, ParallelGateway) deviennent des RÈGLES DE GESTION numérotées
 - Chaque ACTEUR est décrit avec son rôle et département
-- Les CAS D'UTILISATION incluent au minimum 6 étapes dans le flux nominal
+- Les CAS D'UTILISATION reprennent les étapes réelles des procédures, sans en ajouter ni en retirer
 - Les SCHÉMAS MERMAID reprennent fidèlement la séquence complète du workflow
 - Les EXIGENCES NON-FONCTIONNELLES sont déduites des KPI et durées estimées"""
 
@@ -209,10 +209,10 @@ Périmètre : {scope_name}
 {context}
 {user_section}
 ━━━ CONSIGNES DE GÉNÉRATION ━━━
-1. Génère un SFD COMPLET et DÉTAILLÉ, toutes les sections doivent être renseignées
+1. Génère un SFD complet : chaque élément est soit tiré des procédures (cite la procédure et l'étape), soit marqué « proposé, à confirmer en atelier »
 2. Les IDs suivent le format : ACT001, UC001, MOD001, F001, RG001, IHM001, INT001, SCH001
-3. Chaque cas d'utilisation doit avoir au minimum 4 étapes dans le flux nominal
-4. Chaque module doit avoir au minimum 2 fonctions détaillées
+3. Le flux nominal d'un cas d'utilisation suit les étapes des procédures sources, autant qu'il en faut
+4. Un module regroupe les fonctions d'un même domaine, autant que les procédures en demandent
 5. Les règles de gestion sont numérotées (RG001, RG002...) et référencées dans les fonctions
 6. La matrice de traçabilité lie chaque objectif métier aux fonctions qui le couvrent
 7. Le glossaire contient tous les termes métier et acronymes utilisés
@@ -229,8 +229,8 @@ B. SÉPARATION FONCTIONNALITÉS / IHM
    - `interfaces` = COMMENT l'utilisateur interagit (écrans, champs, boutons)
 
 C. EXIGENCES NON-FONCTIONNELLES MESURABLES
-   - Chaque ENF doit être quantifiable : valeur numérique, seuil, pourcentage, unité
-   - ✅ "Temps de réponse < 2s pour 95% des requêtes"  ❌ "Le système doit être rapide"
+   - Chaque ENF est vérifiable : un seuil tiré des sources (KPI, durée, délai réglementaire) avec sa référence, sinon une cible marquée « proposée, à confirmer »
+   - ❌ "Le système doit être rapide" (invérifiable)
 
 D. SCHÉMAS MERMAID — 3 schémas OBLIGATOIRES, syntaxe STRICTE
 

@@ -79,8 +79,12 @@ def build_model(sfd: SFDDocument) -> Dict:
     cas = []
     for uc in sfd.cas_utilisation:
         steps, prev = [], None
+        noms = {_key(s["nom"]).strip(): i for i, s in enumerate(screens)}
         for st in uc.flux_nominal:
-            idx = _screen_for_step(st.description, screens, prev)
+            # écran nommé par la rédaction (spécifications récentes), sinon rapprochement sur le texte
+            idx = noms.get(_key(st.ecran).strip()) if st.ecran else None
+            if idx is None:
+                idx = _screen_for_step(st.description, screens, prev)
             prev = idx if idx is not None else prev
             steps.append({"n": st.numero, "texte": st.description, "ecran": idx,
                           "systeme": bool(re.match(r"\s*(le système|l'applicatif|l’applicatif)", st.description, re.I))})

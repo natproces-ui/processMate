@@ -28,7 +28,8 @@ from sfd.html_renderer import render_html  # noqa: F401 (ancien rendu à thèmes
 from sfd.word_renderer import render_docx  # noqa: F401 (ancien rendu à thèmes)
 from sfd.word_pro_renderer import render_docx_pro, render_html_pro
 from sfd.controle import controler
-from sfd.sources import charger_faits
+from sfd.sources import charger_faits, faits_applicatif
+from sfd.redaction import rediger_applicatif
 from sfd.prototype_renderer import render_prototype
 from urllib.parse import quote
 from sfd.themes import list_themes
@@ -281,33 +282,22 @@ async def list_specifications(
     return {"success": True, "specifications": res.data or []}
 
 
-@router.post("/generate")
-async def generate_specification(
-    scope_type:        str           = Form(...),
-    scope_id:          Optional[str] = Form(None),
-    procedure_ids:     Optional[str] = Form(None),   # JSON list encodé
-    title:             Optional[str] = Form(""),
-    style:             Optional[str] = Form("corporate_blue"),
-    user_instructions: Optional[str] = Form(""),
-    source_urls:       Optional[str] = Form(""),     # JSON list encodé
-    source_files:      List[UploadFile] = File(default=[]),
-):
-    """
-    Génère un SFD depuis les procédures + sources externes optionnelles.
+class _Fichier:
+    """Fichier source lu avant la fin de la requête : une génération en arrière-plan le relit après."""
 
-    Accepte multipart/form-data :
-    - scope_type, scope_id, procedure_ids (JSON), title, style : périmètre
-    - user_instructions : message libre d'orientation de la génération
-    - source_urls       : JSON list d'URLs à intégrer
-    - source_files      : PDFs, images (multimodal Gemini), Excel (texte extrait)
-    """
+    def __init__(self, filename: str, data: bytes):
+        self.filename, self._data = filename, data
+
+    async def read(self) -> bytes:
+        return self._data
+
+
+async def _generer(scope_type: str, scope_id: Optional[str], proc_ids_list: Optional[List[str]], title: str,
+                   style: str, user_instructions: str, urls_list: List[str], source_files: List[Any],
+                   avancer=lambda _: None) -> Dict:
+    """Résout le périmètre, rédige, contrôle et enregistre ; renvoie la ligne enregistrée."""
     db = get_supabase()
-
-    # Désérialiser les listes encodées en JSON
-    proc_ids_list: Optional[List[str]] = json.loads(procedure_ids) if procedure_ids else None
-    urls_list:     List[str]           = json.loads(source_urls)   if source_urls   else []
-
-    # 1. Résoudre scope → procédures
+    avancer("Lecture de la fiche et des procédures")
     tool_detail = None
     if scope_type == "applicatif":
         tool_detail, procedures = _resolve_tool_scope(scope_id)
@@ -319,70 +309,43 @@ async def generate_specification(
         if not procedures:
             raise HTTPException(404, "Aucune procédure trouvée pour ce scope")
         scope_name = _resolve_scope_name(db, scope_type, scope_id)
-    title      = title or (f"Spécification fonctionnelle de {scope_name}" if scope_type == "applicatif" else scope_name)
+    title = title or (f"Spécification fonctionnelle de {scope_name}" if scope_type == "applicatif" else scope_name)
+    logger.info(f"[specs/generate] scope={scope_type} name={scope_name} procs={len(procedures)} "
+                f"files={len(source_files)} urls={len(urls_list)} instructions={'oui' if user_instructions else 'non'}")
 
-    logger.info(
-        f"[specs/generate] scope={scope_type} name={scope_name} procs={len(procedures)} "
-        f"files={len(source_files)} urls={len(urls_list)} "
-        f"instructions={'oui' if user_instructions else 'non'}"
-    )
-
-    # 2. Traiter les sources externes
     additional_sources, image_parts = await _process_sources(source_files, urls_list)
 
-    # 3. Transformer procédures → contexte textuel
-    if tool_detail is not None:
-        context = build_tool_context(tool_detail, procedures)
-        if additional_sources and additional_sources.strip():
-            context += "\n━━━ SOURCES COMPLÉMENTAIRES ━━━\n" + additional_sources.strip() + "\n"
-    else:
-        context = build_sfd_context(
-            procedures         = procedures,
-            scope_type         = scope_type,
-            scope_name         = scope_name,
-            additional_sources = additional_sources,
-        )
-
-    # 4. Générer le SFD via Gemini
     try:
-        sfd = await generate_sfd(
-            context           = context,
-            scope_type        = scope_type,
-            scope_name        = scope_name,
-            procedure_count   = len(procedures),
-            title             = title,
-            user_instructions = user_instructions or "",
-            image_parts       = image_parts or None,
-        )
+        if tool_detail is not None:
+            # applicatif : faits de la base, rédaction en deux passes à schéma imposé, contrôle (sfd/redaction.py)
+            faits = faits_applicatif(tool_detail, procedures)
+            sfd = await rediger_applicatif(tool_detail, procedures, faits, title, instructions=user_instructions or "",
+                                           complement=additional_sources or "", images=image_parts or None, avancer=avancer)
+        else:
+            avancer("Rédaction de la spécification")
+            context = build_sfd_context(procedures=procedures, scope_type=scope_type, scope_name=scope_name,
+                                        additional_sources=additional_sources)
+            sfd = await generate_sfd(context=context, scope_type=scope_type, scope_name=scope_name,
+                                     procedure_count=len(procedures), title=title,
+                                     user_instructions=user_instructions or "", image_parts=image_parts or None)
+    except HTTPException:
+        raise
     except Exception as exc:
-        logger.exception(f"[specs/generate] Erreur Gemini : {exc}")
+        logger.exception(f"[specs/generate] Erreur de rédaction : {exc}")
         raise HTTPException(500, f"Erreur de génération : {exc}")
 
-    if scope_type == "applicatif":
-        sfd.meta.nom_projet = title  # le modèle reformule parfois le titre : celui demandé fait foi
-
-    # 5. Persister en Supabase
+    avancer("Enregistrement")
     now = datetime.utcnow().isoformat()
     row = {
-        "id":            str(uuid.uuid4()),
-        "scope_type":    scope_type,
-        "scope_id":      scope_id,
-        "scope_name":    scope_name,
-        "procedure_ids": [str(p["id"]) for p in procedures],
-        "title":         title,
-        "sfd_json":      sfd.model_dump(),
-        "style":         style or "corporate_blue",
-        "status":        "draft",
-        "version":       1,
-        "chat_history":  [],
-        "created_at":    now,
-        "updated_at":    now,
+        "id": str(uuid.uuid4()), "scope_type": scope_type, "scope_id": scope_id, "scope_name": scope_name,
+        "procedure_ids": [str(p["id"]) for p in procedures], "title": title, "sfd_json": sfd.model_dump(),
+        "style": style or "corporate_blue", "status": "draft", "version": 1, "chat_history": [],
+        "created_at": now, "updated_at": now,
     }
-
     try:
         res = db.table("specifications").insert(row).execute()
     except Exception as exc:
-        # base pas encore à jour (contrainte sur scope_type sans « applicatif ») : on garde la spécification
+        # base pas encore à jour (contrainte sur scope_type sans « applicatif ») : la spécification est gardée
         # sous le type « procedures », le nom de l'applicatif reste dans scope_name
         if scope_type != "applicatif" or "scope_type" not in str(exc):
             raise
@@ -391,12 +354,89 @@ async def generate_specification(
         res = db.table("specifications").insert(row).execute()
     if not res.data:
         raise HTTPException(500, "Échec de la sauvegarde")
+    return {**res.data[0], "_procedure_count": len(procedures)}
 
-    return {
-        "success":         True,
-        "specification":   res.data[0],
-        "procedure_count": len(procedures),
-    }
+
+@router.post("/generate")
+async def generate_specification(
+    scope_type:        str           = Form(...),
+    scope_id:          Optional[str] = Form(None),
+    procedure_ids:     Optional[str] = Form(None),   # JSON list encodé
+    title:             Optional[str] = Form(""),
+    style:             Optional[str] = Form("corporate_blue"),
+    user_instructions: Optional[str] = Form(""),
+    source_urls:       Optional[str] = Form(""),     # JSON list encodé
+    source_files:      List[UploadFile] = File(default=[]),
+):
+    """Génère une spécification et répond une fois enregistrée (voir /generate/start pour l'arrière-plan)."""
+    row = await _generer(scope_type, scope_id, json.loads(procedure_ids) if procedure_ids else None, title or "",
+                         style or "", user_instructions or "", json.loads(source_urls) if source_urls else [], source_files)
+    n = row.pop("_procedure_count")
+    return {"success": True, "specification": row, "procedure_count": n}
+
+
+# ─── Génération en arrière-plan ──────────────────────────────────────────────
+# Une spécification d'applicatif demande quelques minutes : l'écran lance la génération puis suit son
+# avancement ; l'utilisateur peut quitter, la spécification arrive dans la bibliothèque. Les tâches vivent en
+# mémoire du serveur (une heure) : un redémarrage les perd, la spécification déjà enregistrée reste.
+
+_JOBS: Dict[str, Dict[str, Any]] = {}
+
+
+def _job_org() -> Optional[str]:
+    from database.org_scope import current_org_id
+    return current_org_id()
+
+
+@router.post("/generate/start")
+async def start_generation(
+    scope_type:        str           = Form(...),
+    scope_id:          Optional[str] = Form(None),
+    procedure_ids:     Optional[str] = Form(None),
+    title:             Optional[str] = Form(""),
+    style:             Optional[str] = Form("corporate_blue"),
+    user_instructions: Optional[str] = Form(""),
+    source_urls:       Optional[str] = Form(""),
+    source_files:      List[UploadFile] = File(default=[]),
+):
+    import asyncio, time
+    fichiers = [_Fichier(f.filename or "", await f.read()) for f in source_files]
+    now = time.time()
+    for k in [k for k, j in _JOBS.items() if now - j["debut"] > 3600]:
+        _JOBS.pop(k, None)
+    job_id = str(uuid.uuid4())
+    job = {"id": job_id, "org": _job_org(), "etat": "en_cours", "etape": "Démarrage", "debut": now,
+           "specification": None, "erreur": None}
+    _JOBS[job_id] = job
+
+    def avancer(etape: str):
+        job["etape"] = etape
+
+    async def run():
+        try:
+            row = await _generer(scope_type, scope_id, json.loads(procedure_ids) if procedure_ids else None, title or "",
+                                 style or "", user_instructions or "", json.loads(source_urls) if source_urls else [],
+                                 fichiers, avancer)
+            row.pop("_procedure_count", None)
+            job.update(etat="termine", etape="Terminé", specification=_spec_summary(row))
+        except HTTPException as exc:
+            job.update(etat="echec", erreur=str(exc.detail))
+        except Exception as exc:
+            logger.exception(f"[specs/generate] Tâche {job_id} : {exc}")
+            job.update(etat="echec", erreur=str(exc)[:300])
+
+    job["_task"] = asyncio.create_task(run())   # la tâche hérite du contexte (organisation, utilisateur)
+    return {"success": True, "job_id": job_id}
+
+
+@router.get("/generate/jobs/{job_id}")
+async def generation_status(job_id: str):
+    import time
+    job = _JOBS.get(job_id)
+    if not job or job.get("org") != _job_org():
+        raise HTTPException(404, "Génération introuvable (terminée depuis plus d'une heure ou serveur redémarré)")
+    return {"success": True, "job": {k: v for k, v in job.items() if not k.startswith("_") and k != "org"} |
+            {"duree": round(time.time() - job["debut"])}}
 
 
 @router.get("/{spec_id}")

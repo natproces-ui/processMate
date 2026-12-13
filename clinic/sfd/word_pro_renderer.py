@@ -15,7 +15,7 @@ from manager.tool_references import norm
 from processor.word_pro import ProDoc
 
 from .controle import A_TRANCHER, Rapport, controler, couverture
-from .diagrams import carte_echanges_png, mermaid_png
+from .diagrams import carte_echanges_png, schema_png
 from .doc_html import HtmlDoc
 from .schema import SFDDocument
 from .sources import Faits
@@ -83,7 +83,9 @@ def _ecrire(d, sfd: SFDDocument, faits: Optional[Faits], r: Rapport, scope_label
     d.key_figures(figures[:4]); d.key_figures(figures[4:])
     if faits is not None and r.etapes_total:
         d.para(f"{faits.applicatif} intervient dans {_pl(r.etapes_total, 'étape')} de {_pl(len(faits.procedures), 'procédure')}. "
-               f"{r.etapes_couvertes} sont reprises par au moins une fonction de ce document ; les autres figurent dans les points à trancher.")
+               + ("Chacune est reprise par au moins une fonction de ce document." if r.etapes_couvertes == r.etapes_total else
+                  f"{r.etapes_couvertes} sont reprises par au moins une fonction de ce document ; les "
+                  f"{r.etapes_total - r.etapes_couvertes} autres figurent dans les points à trancher."))
     if ext:
         app = faits.applicatif if faits else (m.nom_projet or "Applicatif")
         png = carte_echanges_png(app, [(x.id, x.systeme_tiers or x.nom) for x in ext])
@@ -147,7 +149,11 @@ def _ecrire(d, sfd: SFDDocument, faits: Optional[Faits], r: Rapport, scope_label
                       ("Préconditions", "\n".join(uc.preconditions)), ("Résultat attendu", "\n".join(uc.postconditions))])
             if uc.flux_nominal:
                 d.h3("Déroulement nominal")
-                d.table(["N°", "Action"], [[str(f.numero), f.description] for f in uc.flux_nominal], [1.2, 15.8], num_cols=[0], size=9.5)
+                if any(f.ecran or f.source for f in uc.flux_nominal):
+                    d.table(["N°", "Action", "Écran", "Étape source"],
+                            [[str(f.numero), f.description, f.ecran, f.source] for f in uc.flux_nominal], [1, 9.6, 4, 2.4], num_cols=[0], size=9)
+                else:
+                    d.table(["N°", "Action"], [[str(f.numero), f.description] for f in uc.flux_nominal], [1.2, 15.8], num_cols=[0], size=9.5)
             if uc.flux_alternatifs:
                 d.h3("Variantes"); d.bullets(uc.flux_alternatifs)
             if uc.flux_erreur:
@@ -168,15 +174,23 @@ def _ecrire(d, sfd: SFDDocument, faits: Optional[Faits], r: Rapport, scope_label
                     d.para(f.description)
                 regles = [f"{i} {rg_by_id[i].description}" if i in rg_by_id else i for i in f.regles_gestion_ids]
                 d.fields([("Priorité", PRIORITES.get((f.priorite or "").lower(), f.priorite)),
+                          ("Étapes reprises", _join(f.etapes_sources)),
+                          ("Origine", "Proposée, à confirmer en atelier" if f.origine == "proposé" else ""),
                           ("Données en entrée", _join(f.donnees_entree)), ("Données en sortie", _join(f.donnees_sortie)),
                           ("Règles de gestion", "\n".join(regles)), ("Contraintes", "\n".join(f.contraintes))], label_cm=3.6)
 
     # Règles de gestion
     if sfd.regles_gestion:
         P.h1("Règles de gestion")
-        d.table(["Réf.", "Règle", "Nature", "Fonctions"],
-                [[x.id, x.description, TYPES_RG.get((x.type or "").lower(), x.type), _join(x.fonctions_concernees)] for x in sfd.regles_gestion],
-                [1.5, 10.5, 2.2, 2.8])
+        if any(x.sources or x.origine for x in sfd.regles_gestion):
+            d.table(["Réf.", "Règle", "Nature", "Fonctions", "Source"],
+                    [[x.id, x.description, TYPES_RG.get((x.type or "").lower(), x.type), _join(x.fonctions_concernees),
+                      "Proposée" if x.origine == "proposé" else _join(x.sources)] for x in sfd.regles_gestion],
+                    [1.4, 8.6, 2, 2, 3])
+        else:
+            d.table(["Réf.", "Règle", "Nature", "Fonctions"],
+                    [[x.id, x.description, TYPES_RG.get((x.type or "").lower(), x.type), _join(x.fonctions_concernees)] for x in sfd.regles_gestion],
+                    [1.5, 10.5, 2.2, 2.8])
 
     # Données
     if sfd.specifications_donnees:
@@ -218,7 +232,12 @@ def _ecrire(d, sfd: SFDDocument, faits: Optional[Faits], r: Rapport, scope_label
     # Exigences non fonctionnelles
     enf = sfd.exigences_non_fonctionnelles
     rows: List[List[str]] = [[lab, x] for key, lab in ENF for x in getattr(enf, key)]
-    if rows:
+    if sfd.exigences:
+        P.h1("Exigences non fonctionnelles")
+        d.table(["Domaine", "Exigence", "Source"],
+                [[x.domaine, x.enonce, "Proposée" if x.origine == "proposé" else x.source] for x in sfd.exigences],
+                [3, 10.5, 3.5], bold_first=True)
+    elif rows:
         P.h1("Exigences non fonctionnelles")
         d.table(["Domaine", "Exigence"], rows, [3.5, 13.5], bold_first=True)
 
@@ -249,7 +268,7 @@ def _ecrire(d, sfd: SFDDocument, faits: Optional[Faits], r: Rapport, scope_label
             P.h2(sch.titre)
             if sch.description:
                 d.para(sch.description)
-            png = mermaid_png(sch.mermaid_code)
+            png = schema_png(sch)
             if not png or not d.figure(png, sch.titre, max_width_cm=16, max_height_cm=13):
                 d.muted("Ce schéma n'a pas pu être dessiné ; sa description ci-dessus en donne le contenu.")
 

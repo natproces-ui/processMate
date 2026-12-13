@@ -9,7 +9,7 @@ Extrait uniquement la substance métier :
 N'inclut PAS : RACI, lifecycle_stages, campagnes, remarques internes.
 """
 
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Optional
 
 
 def build_sfd_context(
@@ -212,7 +212,7 @@ def _step_label(step: Dict[str, Any]) -> str:
     return str(step.get("étape") or step.get("etape") or step.get("id") or "")
 
 
-def build_tool_context(tool_detail: Dict[str, Any], procedures: List[Dict[str, Any]]) -> str:
+def build_tool_context(tool_detail: Dict[str, Any], procedures: List[Dict[str, Any]], codes: Optional[List[str]] = None) -> str:
     """Contexte d'une spécification par applicatif : sa fiche (identité, écrans, codes, règles, données) puis,
     procédure par procédure, les étapes réalisées avec lui et les applicatifs juste avant et juste après.
 
@@ -267,7 +267,8 @@ def build_tool_context(tool_detail: Dict[str, Any], procedures: List[Dict[str, A
                     preds.setdefault(str(o["targetId"]), []).append(s)
 
         titre = meta.get("nom") or proc.get("title") or f"Procédure {idx}"
-        lines.append(f"━━━ PROCÉDURE « {titre} »" + (f" (réf. {meta['ref']})" if meta.get("ref") else "") + " ━━━")
+        code = codes[idx - 1] if codes else ""
+        lines.append(f"━━━ {code + ' ' if code else ''}PROCÉDURE « {titre} »" + (f" (réf. {meta['ref']})" if meta.get("ref") else "") + " ━━━")
         if meta.get("objet"):
             lines.append(f"Objet : {meta['objet']}")
         rg = meta.get("regles_gestion") or []
@@ -288,7 +289,7 @@ def build_tool_context(tool_detail: Dict[str, Any], procedures: List[Dict[str, A
             who = s.get("acteur") or ""
             if s.get("département") and norm(s["département"]) not in norm(who):
                 who = f"{who} ({s['département']})" if who else s["département"]
-            lines.append(f"  {sid}. {_step_label(s)} [acteur : {who or 'non précisé'}]")
+            lines.append(f"  {code + '-' if code else ''}{sid}. {_step_label(s)} [acteur : {who or 'non précisé'}]")
             if s.get("outil") and norm(s["outil"]) != norm(name):
                 lines.append(f"      Applicatifs de l'étape : {s['outil']}")
             if s.get("condition"):

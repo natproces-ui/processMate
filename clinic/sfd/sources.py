@@ -55,6 +55,8 @@ class Etape:
 class Procedure:
     titre: str
     ref: str = ""
+    id: str = ""            # identifiant de la procédure (workflow)
+    code: str = ""          # « P07 » : référence courte citée par la rédaction (« P07-12 » = étape 12)
     version: str = ""
     etapes: List[Etape] = field(default_factory=list)
 
@@ -112,11 +114,12 @@ def faits_applicatif(detail: Dict[str, Any], procedures: List[Dict[str, Any]]) -
         setattr(f, attr, items)
         textes += [f"{it['nom']} {it['description']}" for it in items]
 
-    for p in procedures:
+    for rang, p in enumerate(procedures, start=1):
         meta = p.get("procedure_metadata_json") or {}
         enr = p.get("enrichments_json") or {}
         proc = Procedure(titre=meta.get("nom") or p.get("title") or "Procédure sans titre", ref=meta.get("ref") or "",
-                         version=str(meta.get("version") or p.get("version") or ""))
+                         version=str(meta.get("version") or p.get("version") or ""), id=str(p.get("id") or ""),
+                         code=f"P{rang:02d}")
         textes += [proc.titre, meta.get("objet") or ""]
         rg = meta.get("regles_gestion") or []
         textes += [r if isinstance(r, str) else str(r.get("description", r)) for r in (rg if isinstance(rg, list) else [rg])]

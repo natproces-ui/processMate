@@ -104,7 +104,29 @@ export interface ChatResponse {
   sfd_json: Record<string, unknown>;
 }
 
+export interface GenerationJob {
+  id: string;
+  etat: 'en_cours' | 'termine' | 'echec';
+  etape: string;
+  duree: number;
+  specification: SpecificationSummary | null;
+  erreur: string | null;
+}
+
 // ─── API Client ───────────────────────────────────────────────────────────────
+
+function generateForm(body: GenerateRequest): FormData {
+  const fd = new FormData();
+  fd.append('scope_type', body.scope_type);
+  if (body.scope_id)          fd.append('scope_id', body.scope_id);
+  if (body.procedure_ids)     fd.append('procedure_ids', JSON.stringify(body.procedure_ids));
+  if (body.title)             fd.append('title', body.title);
+  if (body.style)             fd.append('style', body.style);
+  if (body.user_instructions) fd.append('user_instructions', body.user_instructions);
+  if (body.source_urls?.length) fd.append('source_urls', JSON.stringify(body.source_urls));
+  for (const f of body.source_files ?? []) fd.append('source_files', f);
+  return fd;
+}
 
 const API = '/api/orchestration/specifications';
 
@@ -120,18 +142,20 @@ export const specificationsApi = {
     );
   },
 
-  /** Générer un nouveau SFD depuis un scope (multipart/form-data) */
-  generate(body: GenerateRequest) {
-    const fd = new FormData();
-    fd.append('scope_type', body.scope_type);
-    if (body.scope_id)          fd.append('scope_id', body.scope_id);
-    if (body.procedure_ids)     fd.append('procedure_ids', JSON.stringify(body.procedure_ids));
-    if (body.title)             fd.append('title', body.title);
-    if (body.style)             fd.append('style', body.style);
-    if (body.user_instructions) fd.append('user_instructions', body.user_instructions);
-    if (body.source_urls?.length) fd.append('source_urls', JSON.stringify(body.source_urls));
-    for (const f of body.source_files ?? []) fd.append('source_files', f);
+  /** Lancer la génération en arrière-plan ; l'avancement se lit avec generationStatus */
+  startGeneration(body: GenerateRequest) {
+    return fetchJSON<{ success: boolean; job_id: string }>(`${API}/generate/start`, {
+      method: 'POST', body: generateForm(body), headers: {},
+    });
+  },
 
+  generationStatus(jobId: string) {
+    return fetchJSON<{ success: boolean; job: GenerationJob }>(`${API}/generate/jobs/${jobId}`);
+  },
+
+  /** Générer un nouveau SFD depuis un scope (multipart/form-data), réponse une fois enregistré */
+  generate(body: GenerateRequest) {
+    const fd = generateForm(body);
     const controller = new AbortController();
     // un applicatif cité par une soixantaine de procédures demande plusieurs minutes
     const tid = setTimeout(() => controller.abort(), 600_000);

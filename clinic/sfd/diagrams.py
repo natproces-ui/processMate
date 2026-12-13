@@ -10,6 +10,7 @@ Chaque fonction renvoie None si le schéma ne peut pas être dessiné : l'appela
 """
 from __future__ import annotations
 
+import math
 import logging
 import re
 from typing import Dict, List, Optional, Sequence, Tuple
@@ -205,6 +206,36 @@ def mermaid_dot(code: str) -> Optional[str]:
     return None
 
 
+def structure_dot(sch) -> Optional[str]:
+    """Schéma structuré (spécifications récentes) : séquence (participants, messages) ou arbre (noeuds, liens)."""
+    if getattr(sch, "messages", None):
+        parts = list(dict.fromkeys(list(sch.participants) + [x for m in sch.messages for x in (m.de, m.vers)]))
+        ids = {p: f"p{i}" for i, p in enumerate(parts)}
+        lines = [f"participant {ids[p]} as {p}" for p in parts]
+        lines += [f"{ids[m.de]}{'-->>' if m.retour else '->>'}{ids[m.vers]}: {m.texte}" for m in sch.messages]
+        return _sequence(lines)
+    if getattr(sch, "noeuds", None):
+        out = [f"digraph G {{ rankdir=TB;\n{_GRAPH}"]
+        for n in sch.noeuds:
+            forme = (n.forme or "").lower()
+            style = (f'shape=diamond, color="{PETROLE}"' if forme == "decision" else
+                     'shape=box, style="rounded,bold"' if forme in ("debut", "fin") else 'shape=box, style="rounded"')
+            out.append(f'  {_q(n.id)} [label="{_wrap(n.libelle, 18 if forme == "decision" else 26)}", {style}];')
+        known = {n.id for n in sch.noeuds}
+        for l in sch.liens:
+            if l.de in known and l.vers in known:
+                lab = f'label="{_wrap(l.libelle, 22)}", ' if l.libelle else ""
+                out.append(f"  {_q(l.de)} -> {_q(l.vers)} [{lab}style=solid];")
+        out.append("}")
+        return "\n".join(out)
+    return None
+
+
+def schema_png(sch) -> Optional[bytes]:
+    dot = structure_dot(sch) or mermaid_dot(getattr(sch, "mermaid_code", "") or "")
+    return _png(dot) if dot else None
+
+
 def mermaid_png(code: str) -> Optional[bytes]:
     dot = mermaid_dot(code)
     return _png(dot) if dot else None
@@ -220,12 +251,18 @@ def carte_echanges_png(applicatif: str, echanges: Sequence[Tuple[str, str]]) -> 
             voisins.setdefault(nom.strip(), []).append(ref)
     if not voisins:
         return None
-    out = [f"graph C {{ layout=neato; overlap=false; sep=\"+18\"; splines=true;\n{_GRAPH}"
-           f'  center [label="{_wrap(applicatif, 18)}", shape=box, style="rounded,bold", color="{PETROLE}", penwidth=2.2, fontsize=13];']
+    # voisins posés en couronne autour de l'applicatif (ellipse plus large que haute, rayon selon leur nombre) :
+    # la carte reste compacte et ses libellés lisibles une fois la figure mise à la largeur de la page
+    n = len(voisins)
+    rx, ry = max(2.2, 0.5 * n), max(1.4, 0.32 * n)
+    out = [f"graph C {{ layout=neato; splines=line;\n{_GRAPH}"
+           f'  center [label="{_wrap(applicatif, 18)}", shape=box, style="rounded,bold", color="{PETROLE}", penwidth=2.2, fontsize=13, pos="0,0!"];']
     for i, (nom, refs) in enumerate(sorted(voisins.items())):
         refs_html = ", ".join(refs).replace("&", "&amp;").replace("<", "&lt;")
         nom_html = _wrap(nom, 18).replace("\\n", "<BR/>").replace("&", "&amp;")
-        out.append(f'  v{i} [label=<{nom_html}<BR/><FONT POINT-SIZE="9" COLOR="{GRIS}">{refs_html}</FONT>>, shape=box, style="rounded"];')
-        out.append(f'  center -- v{i} [len=1.15];')
+        angle = math.pi / 2 - 2 * math.pi * i / n
+        out.append(f'  v{i} [label=<{nom_html}<BR/><FONT POINT-SIZE="9" COLOR="{GRIS}">{refs_html}</FONT>>, shape=box, style="rounded", '
+                   f'pos="{rx * math.cos(angle):.2f},{ry * math.sin(angle):.2f}!"];')
+        out.append(f'  center -- v{i};')
     out.append("}")
     return _png("\n".join(out))

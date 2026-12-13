@@ -447,6 +447,8 @@ function ControlePanel({ controle }: { controle: Controle | null }) {
 
 // ─── ONGLET GÉNÉRER ───────────────────────────────────────────────────────────
 
+const JOB_KEY = 'processmate:spec-generation';
+
 function GenerateTab({ onGenerated }: { onGenerated: (spec: SpecificationSummary) => void }) {
   const { procedures, fetchProcedures } = useProceduresStore();
   const [procedureIds, setProcIds]      = useState<string[]>([]);
@@ -467,6 +469,34 @@ function GenerateTab({ onGenerated }: { onGenerated: (spec: SpecificationSummary
   const [sourceFiles, setSourceFiles]       = useState<File[]>([]);
   const [sourceUrls, setSourceUrls]         = useState<string[]>([]);
   const [urlInput, setUrlInput]             = useState('');
+
+  // ── Génération en arrière-plan : la tâche survit au changement d'onglet (reprise via sessionStorage) ──
+  const [jobId, setJobId]   = useState<string | null>(() =>
+    typeof window === 'undefined' ? null : sessionStorage.getItem(JOB_KEY));
+  const [etape, setEtape]   = useState('');
+  const [duree, setDuree]   = useState(0);
+
+  useEffect(() => {
+    if (!jobId) return;
+    setLoading(true);
+    let stop = false;
+    const fin = () => { stop = true; sessionStorage.removeItem(JOB_KEY); setJobId(null); setLoading(false); };
+    const suivre = async () => {
+      try {
+        const { job } = await specificationsApi.generationStatus(jobId);
+        if (stop) return;
+        setEtape(job.etape); setDuree(job.duree);
+        if (job.etat === 'termine' && job.specification) { fin(); onGenerated(job.specification); return; }
+        if (job.etat === 'echec') { fin(); setError(job.erreur ?? 'Erreur de génération'); return; }
+      } catch (e: any) {
+        if (stop) return;
+        fin(); setError(e.message ?? 'Suivi de la génération interrompu'); return;
+      }
+      setTimeout(() => { if (!stop) void suivre(); }, 3000);
+    };
+    void suivre();
+    return () => { stop = true; };
+  }, [jobId, onGenerated]);
 
   useEffect(() => {
     fetchProcedures();
@@ -551,11 +581,12 @@ function GenerateTab({ onGenerated }: { onGenerated: (spec: SpecificationSummary
         source_files:      sourceFiles.length  ? sourceFiles  : undefined,
         source_urls:       sourceUrls.length   ? sourceUrls   : undefined,
       };
-      const res = await specificationsApi.generate(body);
-      onGenerated(res.specification);
+      const { job_id } = await specificationsApi.startGeneration(body);
+      sessionStorage.setItem(JOB_KEY, job_id);
+      setEtape('Démarrage'); setDuree(0);
+      setJobId(job_id);
     } catch (e: any) {
       setError(e.message ?? 'Erreur de génération');
-    } finally {
       setLoading(false);
     }
   };
@@ -768,9 +799,13 @@ function GenerateTab({ onGenerated }: { onGenerated: (spec: SpecificationSummary
           </button>
 
           {loading && (
-            <p className="text-[10px] text-gray-400 text-center">
-              {mode === 'applicatif' ? 'De 2 à 6 minutes selon le nombre de procédures' : '30 à 90 s selon le périmètre'}{hasExtras ? ' et les sources' : ''}.
-            </p>
+            <div role="status" aria-live="polite" className="text-xs text-gray-600 text-center space-y-1">
+              {etape && <p className="font-medium text-[#0B6E80]">{etape}{duree > 0 ? ` (${Math.floor(duree / 60)} min ${String(duree % 60).padStart(2, '0')} s)` : ''}</p>}
+              <p className="text-[11px] text-gray-500">
+                {mode === 'applicatif' ? 'De 2 à 6 minutes selon le nombre de procédures' : '30 à 90 s selon le périmètre'}{hasExtras ? ' et les sources' : ''}.
+                {' '}Vous pouvez quitter cet écran : la spécification arrivera dans la bibliothèque.
+              </p>
+            </div>
           )}
         </div>
       </div>
@@ -900,9 +935,7 @@ export default function SpecificationsPanel({ onOpenMockups }: { onOpenMockups?:
   const [activeTab, setActiveTab]         = useState<SubTab>('generate');
   const [previewSpec, setPreviewSpec]     = useState<SpecificationSummary | null>(null);
 
-  const handleGenerated = (spec: SpecificationSummary) => {
-    setPreviewSpec(spec);
-  };
+  const handleGenerated = useCallback((spec: SpecificationSummary) => setPreviewSpec(spec), []);
 
   return (
     <div className="flex flex-col h-full bg-gray-50">
