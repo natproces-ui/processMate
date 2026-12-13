@@ -711,38 +711,42 @@ def modele_donnees(sfd) -> Optional[Page]:
 
 # ─── matrice de traçabilité ──────────────────────────────────────────────────
 
-MATRICE_LARGE = 960   # px de mise en page : au-delà, la matrice passe à l'italienne
-
-
 def matrice(groupes: Sequence[Tuple[str, Sequence[Tuple[str, str, Sequence[str]]]]], fonctions: Sequence[Tuple[str, str]],
             par_figure: Optional[int] = None) -> List[Page]:
     """Étapes des procédures en lignes (regroupées par procédure), fonctions en colonnes, une marque à chaque
     étape reprise par la fonction. Une étape reprise par aucune fonction le dit en toutes lettres.
-    Découpée en plusieurs figures au-delà de par_figure étapes ; les colonnes restent les mêmes d'une figure à l'autre."""
+    Découpée en plusieurs figures à la hauteur d'une page (par_figure : nombre fixe d'étapes) ; les colonnes
+    restent les mêmes d'une figure à l'autre."""
     cols = [f for f in fonctions if any(f[0] in fs for _, et in groupes for _, _, fs in et)]
     if not cols or not groupes:
         return []
-    if par_figure is None:
-        # assez de fonctions pour dépasser la colonne : chaque figure est taillée pour une page à l'italienne,
-        # imprimée à sa taille de lecture ; sinon une page en portrait
-        larg = 334 + 22 * len(cols)
-        if larg > MATRICE_LARGE:
-            px_cm = min(17 / 830, 25.7 / larg)
-            utile = 14.5 / px_cm - 110 - (-(-len(cols) // 3)) * 19 - 12 - 2 * 30
-            par_figure = max(8, int(utile // 27))
-        else:
-            par_figure = 42
-    # découpe : une procédure n'est coupée que si elle dépasse à elle seule la taille d'une figure
-    pages, cur, n, vus = [], [], 0, set()
+    # découpe d'après la hauteur que prendra chaque ligne : chaque figure remplit la largeur de la page portrait
+    # sans dépasser sa hauteur ; la première laisse la place au titre de la partie et à son chapeau
+    larg = 334 + 22 * len(cols)
+    px_cm, haut_cm = max(larg, 830) / 17, 24.0
+    cpl = max(20, ((larg - 36) / 3 - 18) / 6.1)
+    lg = [len(fid) + 1 + len(_court(nom, 58)) for fid, nom in cols]
+    leg_px = 12 + sum(max(-(-c // cpl) for c in lg[i:i + 3]) * 15 + 3 for i in range(0, len(lg), 3))
+    ligne_px = lambda lib: 9 + 15.6 * max(1, -(-len(lib) // 39))
+    def budget(k):
+        return (haut_cm - (3.5 if k == 0 else 0)) * px_cm - 70 - 40 - leg_px
+    pages, cur, h, vus = [], [], 0.0, set()
     for titre, etapes in groupes:
         etapes = list(etapes)
         while etapes:
-            place = par_figure - n
+            if par_figure:
+                place = par_figure - sum(len(x) for _, x in cur)
+            else:
+                reste, place = budget(len(pages)) - h - 31, 0
+                while place < len(etapes) and reste >= ligne_px(etapes[place][1]):
+                    reste -= ligne_px(etapes[place][1]); place += 1
             if place < min(len(etapes), 4) and cur:
-                pages.append(cur); cur, n = [], 0
+                pages.append(cur); cur, h = [], 0.0
                 continue
+            place = max(place, 1)
             part, etapes = etapes[:place], etapes[place:]
-            cur.append((titre + (" (suite)" if titre in vus else ""), part)); n += len(part); vus.add(titre)
+            cur.append((titre + (" (suite)" if titre in vus else ""), part)); vus.add(titre)
+            h += 31 + sum(ligne_px(lib) for _, lib, _ in part)
     if cur:
         pages.append(cur)
     ids = [f[0] for f in cols]
@@ -905,16 +909,6 @@ def arbre(sch) -> Optional[Page]:
     doc = (f'<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><style>{CSS}{css}</style></head>'
            f"<body>{corps}<script>{_elk()}</script><script>{ARBRE_JS}</script></body></html>")
     return Page(doc)
-
-
-def largeur_px(img: Optional[bytes]) -> float:
-    """Largeur de mise en page d'une figure (px CSS), 0 si illisible."""
-    try:
-        import io
-        from PIL import Image
-        return Image.open(io.BytesIO(img)).size[0] / (1.5 if img[:2] == b"\xff\xd8" else 2)
-    except Exception:
-        return 0.0
 
 
 def largeur_cm(img: Optional[bytes], maxi: float = 17.0) -> float:

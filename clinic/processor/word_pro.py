@@ -143,9 +143,6 @@ def _keep_next(paragraph):
 
 # ─── Document ────────────────────────────────────────────────────────────────
 
-PAYSAGE_L, PAYSAGE_H = 25.7, 14.5   # surface d'une figure sur une page à l'italienne, légende comprise
-
-
 class ProDoc:
     """Un livrable Word : ProDoc(titre, sous_titre).cover(...) puis sections, tableaux, figures ; .bytes()."""
 
@@ -186,25 +183,25 @@ class ProDoc:
             s.paragraph_format.keep_with_next = True
         st["List Bullet"].font.size = Pt(10)
 
-    def _header_footer(self, sec, label: str, partie: bool = False, largeur: float = 17, pied: Optional[bool] = None):
+    def _header_footer(self, sec, label: str, partie: bool = False):
         hp = sec.header.paragraphs[0]
         hp.text = ""
         r = hp.add_run(label); r.font.size = Pt(8.5); r.font.color.rgb = rgb(GRIS)
         # à droite : la partie en cours (titre de niveau 1 le plus proche), calculée par Word
         htabs = hp.paragraph_format.tab_stops
         htabs.add_tab_stop(Cm(8.25), WD_TAB_ALIGNMENT.CLEAR); htabs.add_tab_stop(Cm(16.51), WD_TAB_ALIGNMENT.CLEAR)
-        htabs.add_tab_stop(Cm(largeur), WD_TAB_ALIGNMENT.RIGHT)
+        htabs.add_tab_stop(Cm(17), WD_TAB_ALIGNMENT.RIGHT)
         if partie:
             hp.add_run("\t")
             run = _field(hp, "STYLEREF 1", ""); run.font.size = Pt(8.5); run.font.bold = True; run.font.color.rgb = rgb(PETROLE)
-        if not (not partie if pied is None else pied):   # section des parties : le pied de la section précédente
+        if partie:   # section des parties : son propre pied de page aussi (la page de garde n'en a pas)
             sec.footer.is_linked_to_previous = True
             return
         fp = sec.footer.paragraphs[0]
         _para_top_border(fp, LIGNE, 4)
         tabs = fp.paragraph_format.tab_stops   # le style Pied de page porte des taquets à 8,25 et 16,5 cm : annulés
         tabs.add_tab_stop(Cm(8.25), WD_TAB_ALIGNMENT.CLEAR); tabs.add_tab_stop(Cm(16.51), WD_TAB_ALIGNMENT.CLEAR)
-        tabs.add_tab_stop(Cm(largeur), WD_TAB_ALIGNMENT.RIGHT)
+        tabs.add_tab_stop(Cm(17), WD_TAB_ALIGNMENT.RIGHT)
         r = fp.add_run(f"Édité le {date.today().strftime('%d/%m/%Y')}\t"); r.font.size = Pt(8.5); r.font.color.rgb = rgb(GRIS)
         run = _field(fp, "PAGE", "1"); run.font.size = Pt(8.5); run.font.color.rgb = rgb(ENCRE)
         r = fp.add_run(" / "); r.font.size = Pt(8.5); r.font.color.rgb = rgb(GRIS)
@@ -299,33 +296,9 @@ class ProDoc:
         # blanche ; la première partie commence sa propre page
         self._break_next = True
 
-    # pages à l'italienne : une figure trop large pour être lue en portrait passe sur une page paysage
-    def _section(self, paysage: bool):
-        sec = self.doc.add_section(WD_SECTION.NEW_PAGE)
-        sec.orientation = WD_ORIENT.LANDSCAPE if paysage else WD_ORIENT.PORTRAIT
-        sec.page_width, sec.page_height = (Cm(29.7), Cm(21)) if paysage else (Cm(21), Cm(29.7))
-        sec.different_first_page_header_footer = False
-        sec.header.is_linked_to_previous = False
-        sec.footer.is_linked_to_previous = False
-        for q in list(sec.header.paragraphs) + list(sec.footer.paragraphs):
-            q.text = ""
-        self._header_footer(sec, self._label, partie=self._started, largeur=25.7 if paysage else 17, pied=True)
-        self._paysage = paysage
-
-    def _portrait(self) -> bool:
-        """Revient au portrait après une ou plusieurs figures en paysage ; vrai si une page vient d'être ouverte."""
-        if getattr(self, "_paysage", False):
-            self._section(False)
-            return True
-        return False
-
     # texte
     def h1(self, text: str):
         """Titre de partie : commence une page, filet pétrole dessous."""
-        if self._portrait():
-            p = self.doc.add_paragraph(text, style="Heading 1"); _para_border_bottom(p, PETROLE, 8)
-            self._started = True
-            return p
         if getattr(self, "_break_next", False):
             # après le sommaire : nouvelle section, dont l'en-tête rappelle la partie en cours
             sec = self.doc.add_section(WD_SECTION.NEW_PAGE)
@@ -343,16 +316,13 @@ class ProDoc:
         return p
 
     def h2(self, text: str):
-        self._portrait()
         return self.doc.add_paragraph(text, style="Heading 2")
 
     def h3(self, text: str):
-        self._portrait()
         return self.doc.add_paragraph(text, style="Heading 3")
 
     def para(self, text: str, size: float = 10, color: str = ENCRE, italic=False, bold=False, after: float = 5, keep: bool = False):
         """keep : le paragraphe introduit le tableau ou la figure qui suit et ne reste pas seul en bas de page."""
-        self._portrait()
         p = self.doc.add_paragraph(); p.paragraph_format.space_after = Pt(after); p.paragraph_format.keep_with_next = keep
         r = p.add_run(text); r.font.size = Pt(size); r.font.color.rgb = rgb(color); r.font.italic = italic; r.font.bold = bold
         return p
@@ -361,7 +331,6 @@ class ProDoc:
         p = self.para(text, 9.5, GRIS); p.paragraph_format.keep_with_next = True; return p
 
     def bullets(self, items: Iterable[str]):
-        self._portrait()
         for it in items:
             p = self.doc.add_paragraph(style="List Bullet"); p.paragraph_format.space_after = Pt(2)
             r = p.add_run(it); r.font.size = Pt(10)
@@ -374,7 +343,6 @@ class ProDoc:
 
     def key_figures(self, figures: Sequence[tuple[str, str]]):
         """Chiffres clés sur une ligne : grand nombre, libellé dessous, filets fins, sans aplat."""
-        self._portrait()
         t = self.doc.add_table(rows=1, cols=len(figures)); t.alignment = WD_TABLE_ALIGNMENT.LEFT
         _borders(t, LIGNE, inside_v=True, outer=False); _cell_margins(t, 60, 60, 0, 160)
         for i, (c, (value, label)) in enumerate(zip(t.rows[0].cells, figures)):
@@ -391,7 +359,6 @@ class ProDoc:
 
     def progress(self, pct: int, label: str = ""):
         """Barre d'avancement : part faite en pétrole, reste en gris clair, valeur à droite."""
-        self._portrait()
         pct = max(0, min(100, int(pct or 0)))
         t = self.doc.add_table(rows=1, cols=3); t.alignment = WD_TABLE_ALIGNMENT.LEFT; t.autofit = False
         _borders(t, "FFFFFF", outer=False); _cell_margins(t, 0, 0, 0, 0)
@@ -408,7 +375,6 @@ class ProDoc:
 
     def fields(self, pairs: Sequence[tuple[str, str]], label_cm: float = 4):
         """Fiche libellé / valeur (une remarque, une opération) : libellés en gris foncé, valeurs en noir, filets fins."""
-        self._portrait()
         pairs = [(k, v) for k, v in pairs if v]
         if not pairs:
             return None
@@ -439,7 +405,6 @@ class ProDoc:
 
     def table(self, headers: Sequence[str], rows: Sequence[Sequence], widths_cm: Sequence[float], num_cols: Sequence[int] = (),
               bold_first: bool = False, size: float = 9):
-        self._portrait()
         t = self.doc.add_table(rows=1, cols=len(headers)); t.alignment = WD_TABLE_ALIGNMENT.CENTER
         t.autofit = False
         if self.grille:
@@ -491,10 +456,8 @@ class ProDoc:
         return t
 
     def figure(self, image_data_url_or_bytes, caption: str, max_width_cm: float = 17, max_height_cm: float = 21, border: bool = False,
-               paysage=False):
-        """paysage : figure dessinée par le moteur (830 px de mise en page = 17 cm) ; si le portrait la réduit au point
-        que son texte devient petit, elle passe sur une page à l'italienne, où elle est imprimée plus grande ;
-        « toujours » : la figure a été taillée pour l'italienne (suites d'une même figure dans le même sens)."""
+               zoom: bool = False):
+        """zoom : sert à l'aperçu HTML (agrandir au clic) ; dans Word la figure est réduite à la page, on y zoome."""
         raw = image_data_url_or_bytes
         if isinstance(raw, str):
             if "," not in raw:
@@ -505,20 +468,9 @@ class ProDoc:
             w_px, h_px = Image.open(io.BytesIO(raw)).size
         except Exception:
             return False
-        ratio = h_px / max(w_px, 1)
-        largeur = min(max_width_cm, max_height_cm / ratio)
-        if paysage:
-            naturelle = w_px / (1.5 if raw[:2] == b"\xff\xd8" else 2) * 17 / 830
-            italienne = min(naturelle, PAYSAGE_L, PAYSAGE_H / ratio)
-            if paysage == "toujours" or (largeur < 0.85 * naturelle and italienne > 1.12 * largeur):
-                if not getattr(self, "_paysage", False):
-                    self._section(True)
-                largeur = italienne
-            else:
-                self._portrait()
-        else:
-            self._portrait()
-        width = Cm(largeur)
+        width = Cm(max_width_cm)
+        if h_px * max_width_cm / max(w_px, 1) > max_height_cm:
+            width = Cm(max_height_cm * w_px / max(h_px, 1))
         p = self.doc.add_paragraph(); p.alignment = WD_ALIGN_PARAGRAPH.CENTER; p.paragraph_format.space_after = Pt(2)
         _keep_next(p)
         run = p.add_run()
@@ -539,7 +491,6 @@ class ProDoc:
         return True
 
     def page_break(self):
-        self._portrait()
         self.doc.add_paragraph().add_run().add_break(WD_BREAK.PAGE)
 
     def bytes(self) -> bytes:

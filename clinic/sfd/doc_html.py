@@ -181,7 +181,7 @@ class HtmlDoc:
                           f'<tbody>{"".join(body)}</tbody></table></div>')
 
     def figure(self, data, caption: str, max_width_cm: float = 17, max_height_cm: float = 21, border: bool = False,
-               paysage: bool = False):
+               zoom: bool = False):
         if not data:
             return False
         if isinstance(data, str):
@@ -192,17 +192,17 @@ class HtmlDoc:
         if not src:
             return False
         self._figures += 1
-        zoom = ""
-        if paysage and not isinstance(data, str):
+        attr = ""
+        if zoom and not isinstance(data, str):
             # figure du moteur plus large que la colonne : un clic l'ouvre à sa taille réelle, défilable
             try:
                 from PIL import Image
                 w = Image.open(io.BytesIO(data)).size[0] / (1.5 if data[:2] == b"\xff\xd8" else 2)
                 if w > 830:
-                    zoom = f' class="zoom" data-w="{int(w)}" title="Cliquer pour agrandir"'
+                    attr = f' class="zoom" data-w="{int(w)}" title="Cliquer pour agrandir"'
             except Exception:
                 pass
-        self.parts.append(f'<figure><img{zoom} src="{src}" alt="{_e(caption)}" style="max-width:{max_width_cm / 17 * 100:.0f}%">'
+        self.parts.append(f'<figure><img{attr} src="{src}" alt="{_e(caption)}" style="max-width:{max_width_cm / 17 * 100:.0f}%">'
                           f"<figcaption><b>Figure {self._figures}.</b> {_e(caption)}</figcaption></figure>")
         return True
 
