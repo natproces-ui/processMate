@@ -622,6 +622,43 @@ def ecran_esquisse(ui) -> Optional[Page]:
 
 # ─── modèle de données ───────────────────────────────────────────────────────
 
+# Liaisons du modèle de données : à angles droits, uniquement dans les marges entre colonnes et entre rangées,
+# chacune sur sa voie ; elles ne traversent jamais une entité.
+MDL_JS = """
+function mdl(liens,n,cols){
+ const root=document.querySelector('.fig'),R=i=>_b(document.getElementById('e'+i),root);
+ const bx=[...Array(n).keys()].map(R),rows=Math.ceil(n/cols),rc=i=>[Math.floor(i/cols),i%%cols];
+ const cl=[],cr=[],rt=[],rb=[];
+ bx.forEach((b,i)=>{const[r,c]=rc(i);cl[c]=Math.min(cl[c]??1e9,b.x);cr[c]=Math.max(cr[c]??-1e9,b.x+b.w);
+   rt[r]=Math.min(rt[r]??1e9,b.y);rb[r]=Math.max(rb[r]??-1e9,b.y+b.h)});
+ // marge g : à gauche de la colonne g (g = cols : à droite de la dernière) ; espace k : au-dessus de la rangée k
+ const gx=g=>g===0?cl[0]-24:g===cols?cr[cols-1]+24:(cr[g-1]+cl[g])/2;
+ const gy=k=>k===0?rt[0]-14:k===rows?rb[rows-1]+16:(rb[k-1]+rt[k])/2;
+ // une voie par attribut dans chaque marge : les liaisons d'un même attribut s'y rejoignent en un seul tronc
+ const voies={},prises={},voie=(k,at)=>{const c=k+'|'+at;if(c in prises)return prises[c];voies[k]=(voies[k]||0)+1;
+   const v=voies[k]-1;return prises[c]=(v%%2?1:-1)*Math.ceil(v/2)*7};
+ const NS='http://www.w3.org/2000/svg',s=document.createElementNS(NS,'svg');s.setAttribute('class','wires');
+ s.setAttribute('width',root.scrollWidth);s.setAttribute('height',root.scrollHeight);
+ for(const l of liens){
+  const A=_b(document.getElementById(l.a),root),B=_b(document.getElementById(l.b),root);
+  const[ra,ca]=rc(l.ia),[rb_,cb]=rc(l.ib);
+  const sa=cb>ca?'r':'l',sb=cb>ca?'l':cb<ca?'r':'l';
+  const ga=sa==='r'?ca+1:ca,gb=sb==='r'?cb+1:cb;
+  const ax=sa==='r'?bx[l.ia].x+bx[l.ia].w:bx[l.ia].x,bxx=sb==='r'?bx[l.ib].x+bx[l.ib].w:bx[l.ib].x;
+  const ay=A.y+A.h/2,by=B.y+B.h/2,xa=gx(ga)+voie('g'+ga,l.at);
+  let pts=[[ax,ay],[xa,ay]];
+  if(ga===gb){pts.push([xa,by])}
+  else{const k=rb_>ra?rb_:rb_+1,y=gy(k)+voie('r'+k,l.at),xb=gx(gb)+voie('g'+gb,l.at);pts.push([xa,y],[xb,y],[xb,by])}
+  pts.push([bxx,by]);
+  const p=document.createElementNS(NS,'path');p.setAttribute('d','M'+pts.map(q=>q.join(',')).join(' L'));
+  p.setAttribute('fill','none');p.setAttribute('stroke','%(petrole)s');p.setAttribute('stroke-width',1.6);
+  p.setAttribute('stroke-linejoin','round');s.appendChild(p);
+  for(const[x,y]of[pts[0],pts[pts.length-1]]){const c=document.createElementNS(NS,'circle');
+   c.setAttribute('cx',x);c.setAttribute('cy',y);c.setAttribute('r',3.2);c.setAttribute('fill','%(petrole)s');s.appendChild(c)}}
+ root.appendChild(s)}
+""" % {"petrole": PETROLE}
+
+
 def modele_donnees(sfd) -> Optional[Page]:
     """Entités et leurs attributs ; un attribut présent dans deux entités les relie (il est marqué et tracé)."""
     ents = [x for x in sfd.specifications_donnees if x.entite and x.attributs]
@@ -640,17 +677,21 @@ def modele_donnees(sfd) -> Optional[Page]:
         boites.append(f'<div class="en" id="e{i}"><div class="eh">{e(x.entite)}</div><div class="ab">{lignes}</div>{fn}</div>')
     par_ligne = min(3, len(ents))
     # une liaison par attribut commun, entre ses deux premières entités, d'une ligne d'attribut à l'autre
+    liens = []
+    pos = lambda i: (i // par_ligne, i % par_ligne)
+    dist = lambda i, j: abs(pos(i)[0] - pos(j)[0]) + abs(pos(i)[1] - pos(j)[1])
     for a in sorted(communs):
         l = occ[a]
+        # chaque entité rejoint la plus proche de celles déjà reliées : une chaîne courte plutôt qu'une étoile
+        relies = [l[0]]
         for j in l[1:]:
-            i = l[0]
+            i = min(relies, key=lambda r: (dist(r, j), r))
+            relies.append(j)
             ka = next(k for k, v in enumerate(ents[i].attributs) if norm(v) == a)
             kb = next(k for k, v in enumerate(ents[j].attributs) if norm(v) == a)
-            gauche = (i % par_ligne) < (j % par_ligne)
-            wl.append(dict(a=f"a{i}_{ka}", sa="r" if gauche else "l", b=f"a{j}_{kb}", sb="l" if gauche else "r",
-                           curve="h", color=PETROLE, width=1.6))
+            liens.append(dict(a=f"a{i}_{ka}", b=f"a{j}_{kb}", ia=i, ib=j, at=a))
     css = f"""
-.mdl{{display:grid;grid-template-columns:repeat({par_ligne},250px);column-gap:110px;row-gap:40px;align-items:start}}
+.mdl{{display:grid;grid-template-columns:repeat({par_ligne},250px);column-gap:110px;row-gap:56px;align-items:start;padding:26px 44px 30px}}
 .en{{border:1.4px solid {ENCRE};border-radius:4px;background:#fff}}
 .eh{{font-weight:bold;font-size:14px;padding:9px 12px;border-bottom:1.4px solid {ENCRE}}}
 .ab{{padding:6px 0}}.at{{font:12.5px/1.25 Consolas,'Liberation Mono',monospace;padding:3px 12px}}
@@ -660,7 +701,8 @@ def modele_donnees(sfd) -> Optional[Page]:
     leg = (f'<div class="leg"><span><b style="color:{PETROLE};font-family:Consolas,monospace">attribut</b> commun à plusieurs entités, '
            'qui les relie</span><span>en pied de chaque entité : les fonctions qui l&#39;utilisent</span></div>') if communs else \
           '<div class="leg"><span>en pied de chaque entité : les fonctions qui l&#39;utilisent</span></div>'
-    return page(f'<div class="fig"><div class="mdl">{"".join(boites)}</div>{leg}</div>', css, wires=wl)
+    js = MDL_JS + f"\nmdl({json.dumps(liens)},{len(ents)},{par_ligne});" if liens else ""
+    return page(f'<div class="fig"><div class="mdl">{"".join(boites)}</div>{leg}</div>', css, js=js)
 
 
 # ─── matrice de traçabilité ──────────────────────────────────────────────────
