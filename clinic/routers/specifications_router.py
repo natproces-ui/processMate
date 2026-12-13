@@ -5,6 +5,7 @@ Préfixe : /api/orchestration/specifications
 Persistance : table Supabase `specifications`
 """
 
+import asyncio
 import io
 import json
 import re
