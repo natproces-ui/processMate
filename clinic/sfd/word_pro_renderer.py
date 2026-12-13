@@ -161,11 +161,11 @@ def _ecrire(d, sfd: SFDDocument, faits: Optional[Faits], r: Rapport, scope_label
     app = faits.applicatif if faits else (m.nom_projet or "Applicatif")
     if figs.get("contexte"):
         d.figure(figs["contexte"], f"Contexte de {app} : ses utilisateurs et les applicatifs avec lesquels il échange, "
-                                   "dans quel sens (détail en partie Interfaces)", max_width_cm=F.largeur_cm(figs["contexte"]), max_height_cm=15)
+                                   "dans quel sens (détail en partie Interfaces)", max_width_cm=F.largeur_cm(figs["contexte"]), max_height_cm=15, paysage=True)
     elif ext:
         png = carte_echanges_png(app, [(x.id, x.systeme_tiers or x.nom) for x in ext])
         if png:
-            d.figure(png, f"Applicatifs avec lesquels {app} échange (détail en partie Interfaces)", max_width_cm=12, max_height_cm=10)
+            d.figure(png, f"Applicatifs avec lesquels {app} échange (détail en partie Interfaces)", max_width_cm=12, max_height_cm=10, paysage=True)
 
     # Partie « Cadre » : tout ce qui situe l'applicatif, en sections d'une même partie
     per = sfd.perimetre
@@ -196,7 +196,7 @@ def _ecrire(d, sfd: SFDDocument, faits: Optional[Faits], r: Rapport, scope_label
                        "sont marquées. Les procédures où l'applicatif pèse le plus viennent en premier.", after=6, keep=True)
                 for i, png in enumerate(parts):
                     d.figure(png, f"Place de {app} dans les procédures sources" + (" (suite)" if i else ""),
-                             max_width_cm=F.largeur_cm(png), max_height_cm=22)
+                             max_width_cm=F.largeur_cm(png), max_height_cm=22, paysage=True)
             else:
                 d.table(["Procédure", "Référence", "Version", "Étapes"],
                     [[p.titre, p.ref, p.version, str(len(p.etapes))] for p in sorted(faits.procedures, key=lambda p: norm(p.titre))],
@@ -227,7 +227,7 @@ def _ecrire(d, sfd: SFDDocument, faits: Optional[Faits], r: Rapport, scope_label
     if sfd.cas_utilisation:
         P.h1("Cas d'utilisation")
         if figs.get("uc"):
-            d.figure(figs["uc"], f"Cas d'utilisation de {app} et leurs acteurs", max_width_cm=F.largeur_cm(figs["uc"]), max_height_cm=18)
+            d.figure(figs["uc"], f"Cas d'utilisation de {app} et leurs acteurs", max_width_cm=F.largeur_cm(figs["uc"]), max_height_cm=18, paysage=True)
         for uc in sfd.cas_utilisation:
             P.h2(f"{uc.id} {uc.nom}")
             d.fields([("Acteur principal", acteurs.get(uc.acteur_principal, uc.acteur_principal)),
@@ -255,7 +255,7 @@ def _ecrire(d, sfd: SFDDocument, faits: Optional[Faits], r: Rapport, scope_label
              "Modules et fonctions" if sfd.modules else "Règles de gestion")
     if sfd.modules:
         if figs.get("carte"):
-            d.figure(figs["carte"], f"Carte fonctionnelle de {app} par module", max_width_cm=F.largeur_cm(figs["carte"]), max_height_cm=22)
+            d.figure(figs["carte"], f"Carte fonctionnelle de {app} par module", max_width_cm=F.largeur_cm(figs["carte"]), max_height_cm=22, paysage=True)
         elif nb_f > 2:
             d.table(["Module", "Fonctions"], [[f"{x.id} {x.nom}", "\n".join(f"{f.id} {f.nom}" for f in x.fonctions)] for x in sfd.modules],
                     [5.5, 11.5], bold_first=True)
@@ -293,7 +293,7 @@ def _ecrire(d, sfd: SFDDocument, faits: Optional[Faits], r: Rapport, scope_label
         P.h1("Données")
         if figs.get("donnees"):
             d.figure(figs["donnees"], f"Modèle de données de {app} : entités, attributs et liens",
-                     max_width_cm=F.largeur_cm(figs["donnees"]), max_height_cm=20)
+                     max_width_cm=F.largeur_cm(figs["donnees"]), max_height_cm=20, paysage=True)
         if figs.get("donnees"):
             # les attributs sont dans la figure : un tableau des entités suffit
             d.table(["Entité", "Rôle", "Fonctions"], [[x.entite, x.description, _join(x.flux_associes)]
@@ -325,7 +325,7 @@ def _ecrire(d, sfd: SFDDocument, faits: Optional[Faits], r: Rapport, scope_label
                     png = figs["esquisses"][s.id]
                     d.figure(png, f"Esquisse de l'écran « {s.nom_ecran} » d'après ses éléments"
                              + (", à valider en atelier" if s.origine == "proposé" else ""),
-                             max_width_cm=F.largeur_cm(png), max_height_cm=14)
+                             max_width_cm=F.largeur_cm(png), max_height_cm=14, paysage=True)
                 if s.elements:
                     with_origin = any(e.origine for e in s.elements)
                     head = ["Élément", "Type", "Description", "Obligatoire"] + (["Origine"] if with_origin else [])
@@ -367,7 +367,8 @@ def _ecrire(d, sfd: SFDDocument, faits: Optional[Faits], r: Rapport, scope_label
         if mx and all(mx):
             for i, png in enumerate(mx):
                 d.figure(png, f"Matrice de traçabilité : étapes des procédures et fonctions de {faits.applicatif}"
-                         + (f" ({i + 1} sur {len(mx)})" if len(mx) > 1 else ""), max_width_cm=F.largeur_cm(png), max_height_cm=23)
+                         + (f" ({i + 1} sur {len(mx)})" if len(mx) > 1 else ""), max_width_cm=F.largeur_cm(png), max_height_cm=23,
+                         paysage="toujours" if F.largeur_px(png) > F.MATRICE_LARGE else True)
         else:
             groupes, _ = _tracabilite(sfd, faits)
             lignes = [["" if i else titre, num, lib, _join(fs) or "À couvrir"]
@@ -389,7 +390,7 @@ def _ecrire(d, sfd: SFDDocument, faits: Optional[Faits], r: Rapport, scope_label
             png = (figs.get("schemas") or {}).get(sch.id)
             larg = F.largeur_cm(png) if png else 16
             png = png or schema_png(sch)
-            if not png or not d.figure(png, sch.titre, max_width_cm=larg, max_height_cm=21):
+            if not png or not d.figure(png, sch.titre, max_width_cm=larg, max_height_cm=21, paysage=True):
                 d.muted("Ce schéma n'a pas pu être dessiné ; sa description ci-dessus en donne le contenu.")
 
     # Glossaire

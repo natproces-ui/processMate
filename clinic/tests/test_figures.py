@@ -198,3 +198,31 @@ def test_arbre_libelles_en_donnees_et_cas_degeneres():
     data = page.html.split('id="data">', 1)[1].split("</script>", 1)[0]
     assert "<\\/script>" in data and "≥" in data and "<b>" not in page.html.split("<body>", 1)[1].split('id="data"')[0]
     assert F.arbre(SchemaConceptuel(id="S", titre="t", noeuds=[{"id": "a", "libelle": "x"}])) is None
+
+
+def _png(w, h):
+    from PIL import Image
+    b = io.BytesIO(); Image.new("RGB", (w, h), "white").save(b, "PNG"); return b.getvalue()
+
+
+def test_figure_trop_large_passe_en_paysage_puis_retour_au_portrait():
+    from docx.enum.section import WD_ORIENT
+    from processor.word_pro import ProDoc
+    d = ProDoc("Spécification", "TI+")
+    d.toc(); d.h1("Schémas")
+    d.figure(_png(2400, 1000), "Large", max_width_cm=17, paysage=True)      # 1200 px de mise en page
+    d.figure(_png(2400, 1000), "Large (suite)", max_width_cm=17, paysage=True)
+    d.para("Texte")
+    d.figure(_png(1200, 800), "Étroite", max_width_cm=12, paysage=True)     # tient en portrait
+    sens = [s.orientation for s in d.doc.sections]
+    assert sens.count(WD_ORIENT.LANDSCAPE) == 1 and sens[-1] == WD_ORIENT.PORTRAIT
+    Document(io.BytesIO(d.bytes()))
+
+
+def test_apercu_agrandit_les_grandes_figures():
+    from sfd.doc_html import HtmlDoc
+    d = HtmlDoc("Spécification", "TI+")
+    d.figure(_png(2400, 1000), "Large", paysage=True)
+    d.figure(_png(1200, 800), "Étroite", paysage=True)
+    html = d.bytes().decode()
+    assert html.count('class="zoom"') == 1 and 'data-w="1200"' in html and 'id="loupe"' in html

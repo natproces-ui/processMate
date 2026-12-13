@@ -665,14 +665,27 @@ def modele_donnees(sfd) -> Optional[Page]:
 
 # ─── matrice de traçabilité ──────────────────────────────────────────────────
 
+MATRICE_LARGE = 960   # px de mise en page : au-delà, la matrice passe à l'italienne
+
+
 def matrice(groupes: Sequence[Tuple[str, Sequence[Tuple[str, str, Sequence[str]]]]], fonctions: Sequence[Tuple[str, str]],
-            par_figure: int = 42) -> List[Page]:
+            par_figure: Optional[int] = None) -> List[Page]:
     """Étapes des procédures en lignes (regroupées par procédure), fonctions en colonnes, une marque à chaque
     étape reprise par la fonction. Une étape reprise par aucune fonction le dit en toutes lettres.
     Découpée en plusieurs figures au-delà de par_figure étapes ; les colonnes restent les mêmes d'une figure à l'autre."""
     cols = [f for f in fonctions if any(f[0] in fs for _, et in groupes for _, _, fs in et)]
     if not cols or not groupes:
         return []
+    if par_figure is None:
+        # assez de fonctions pour dépasser la colonne : chaque figure est taillée pour une page à l'italienne,
+        # imprimée à sa taille de lecture ; sinon une page en portrait
+        larg = 334 + 22 * len(cols)
+        if larg > MATRICE_LARGE:
+            px_cm = min(17 / 830, 25.7 / larg)
+            utile = 14.5 / px_cm - 110 - (-(-len(cols) // 3)) * 19 - 12 - 2 * 30
+            par_figure = max(8, int(utile // 27))
+        else:
+            par_figure = 42
     # découpe : une procédure n'est coupée que si elle dépasse à elle seule la taille d'une figure
     pages, cur, n, vus = [], [], 0, set()
     for titre, etapes in groupes:
@@ -692,16 +705,16 @@ def matrice(groupes: Sequence[Tuple[str, Sequence[Tuple[str, str, Sequence[str]]
     css = f"""
 table.mx{{border-collapse:collapse;font-size:12.5px}}
 .mx th,.mx td{{border:1px solid #A9C6CC;padding:0}}
-.mx th.v{{height:64px;width:26px;vertical-align:bottom;background:{PETROLE};color:#fff;border-color:{PETROLE}}}
+.mx th.v{{height:64px;width:22px;vertical-align:bottom;background:{PETROLE};color:#fff;border-color:{PETROLE}}}
 .mx th.v div{{writing-mode:vertical-rl;transform:rotate(180deg);font-size:11.5px;font-weight:bold;padding:6px 0;margin:0 auto}}
 .mx th.h{{background:{PETROLE};color:#fff;text-align:left;padding:6px 9px;font-size:12px;border-color:{PETROLE};vertical-align:bottom}}
 .mx td.p{{font-weight:bold;padding:7px 9px 5px;background:#E4F2F4}}
 .mx td.n{{text-align:right;padding:4px 8px;width:34px;color:{GRIS}}}
-.mx td.l{{padding:4px 9px;width:330px;line-height:1.25}}
-.mx td.c{{text-align:center;width:26px}}
+.mx td.l{{padding:4px 9px;width:260px;line-height:1.25}}
+.mx td.c{{text-align:center;width:22px}}
 .mx i{{display:inline-block;width:10px;height:10px;border-radius:50%;background:{PETROLE}}}
 .mx .ac{{font-weight:bold}}
-.lg2{{display:grid;grid-template-columns:repeat(3,1fr);gap:3px 18px;font-size:11.5px;margin-top:12px;max-width:{404 + 26 * len(ids)}px}}
+.lg2{{display:grid;grid-template-columns:repeat(3,1fr);gap:3px 18px;font-size:11.5px;margin-top:12px;max-width:{334 + 22 * len(ids)}px}}
 .lg2 b{{color:{PETROLE}}}
 """
     out = []
@@ -846,6 +859,16 @@ def arbre(sch) -> Optional[Page]:
     doc = (f'<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><style>{CSS}{css}</style></head>'
            f"<body>{corps}<script>{_elk()}</script><script>{ARBRE_JS}</script></body></html>")
     return Page(doc)
+
+
+def largeur_px(img: Optional[bytes]) -> float:
+    """Largeur de mise en page d'une figure (px CSS), 0 si illisible."""
+    try:
+        import io
+        from PIL import Image
+        return Image.open(io.BytesIO(img)).size[0] / (1.5 if img[:2] == b"\xff\xd8" else 2)
+    except Exception:
+        return 0.0
 
 
 def largeur_cm(img: Optional[bytes], maxi: float = 17.0) -> float:

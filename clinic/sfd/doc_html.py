@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import html
+import io
 from datetime import date
 from typing import Iterable, List, Sequence, Tuple
 
@@ -47,6 +48,9 @@ table.kv{{border-collapse:collapse;width:100%;margin:0 0 12px}}
 table.kv td{{padding:5px 12px 5px 0;border-bottom:1px solid {LIGNE};vertical-align:top}}
 table.kv td:first-child{{color:{GRIS};font-size:12.5px;width:28%}}
 figure{{margin:8px 0 18px;text-align:center}}figure img{{max-width:100%;height:auto}}
+img.zoom{{cursor:zoom-in}}
+#loupe{{display:none;position:fixed;inset:0;background:rgba(255,255,255,.97);overflow:auto;z-index:9;cursor:zoom-out;padding:24px}}
+#loupe.on{{display:block}}#loupe img{{display:block;margin:0 auto;max-width:none}}
 figcaption{{font-size:12.5px;color:{GRIS};margin-top:4px}}figcaption b{{color:{ENCRE}}}
 .foot{{margin-top:48px;padding-top:8px;border-top:1px solid {LIGNE};color:{GRIS};font-size:12px}}
 table.t.g td,table.t.g th,table.kv.g td{{border:1px solid #A9C6CC;padding:8px 11px;line-height:1.45}}
@@ -76,6 +80,12 @@ def _e(s) -> str:
 def _lines(s) -> str:
     return "<br>".join(_e(l) for l in str(s if s is not None else "").split("\n"))
 
+
+# grandes figures : agrandies au clic dans un calque défilable, refermé par un clic ou Échap
+ZOOM = ('<div id="loupe"><img alt=""></div><script>(function(){var l=document.getElementById("loupe"),i=l.firstChild;'
+        'document.addEventListener("click",function(e){var t=e.target;if(t.classList&&t.classList.contains("zoom")){'
+        'i.src=t.src;i.style.width=t.dataset.w+"px";l.classList.add("on");l.scrollTo(0,0);}else if(l.contains(t)){l.classList.remove("on");}});'
+        'document.addEventListener("keydown",function(e){if(e.key==="Escape")l.classList.remove("on");});})();</script>')
 
 class HtmlDoc:
     """Même interface que ProDoc pour ce que les spécifications utilisent ; .bytes() renvoie la page HTML."""
@@ -170,7 +180,8 @@ class HtmlDoc:
         self.parts.append(f'<div class="scroll"><table class="t{self.g}"><colgroup>{cols}</colgroup><thead><tr>{th}</tr></thead>'
                           f'<tbody>{"".join(body)}</tbody></table></div>')
 
-    def figure(self, data, caption: str, max_width_cm: float = 17, max_height_cm: float = 21, border: bool = False):
+    def figure(self, data, caption: str, max_width_cm: float = 17, max_height_cm: float = 21, border: bool = False,
+               paysage: bool = False):
         if not data:
             return False
         if isinstance(data, str):
@@ -181,7 +192,17 @@ class HtmlDoc:
         if not src:
             return False
         self._figures += 1
-        self.parts.append(f'<figure><img src="{src}" alt="{_e(caption)}" style="max-width:{max_width_cm / 17 * 100:.0f}%">'
+        zoom = ""
+        if paysage and not isinstance(data, str):
+            # figure du moteur plus large que la colonne : un clic l'ouvre à sa taille réelle, défilable
+            try:
+                from PIL import Image
+                w = Image.open(io.BytesIO(data)).size[0] / (1.5 if data[:2] == b"\xff\xd8" else 2)
+                if w > 830:
+                    zoom = f' class="zoom" data-w="{int(w)}" title="Cliquer pour agrandir"'
+            except Exception:
+                pass
+        self.parts.append(f'<figure><img{zoom} src="{src}" alt="{_e(caption)}" style="max-width:{max_width_cm / 17 * 100:.0f}%">'
                           f"<figcaption><b>Figure {self._figures}.</b> {_e(caption)}</figcaption></figure>")
         return True
 
@@ -196,5 +217,5 @@ class HtmlDoc:
         page = (f'<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8">'
                 f'<meta name="viewport" content="width=device-width,initial-scale=1"><title>{_e(self.title)}</title>'
                 f"<style>{CSS}</style></head><body><main class=\"doc\">{''.join(parts)}"
-                f'<p class="foot">{_e(self.title)}. Édité le {date.today().strftime("%d/%m/%Y")}.</p></main></body></html>')
+                f'<p class="foot">{_e(self.title)}. Édité le {date.today().strftime("%d/%m/%Y")}.</p></main>{ZOOM}</body></html>')
         return page.encode("utf-8")
