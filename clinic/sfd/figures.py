@@ -552,6 +552,109 @@ def sequence(sch, app: str, personnes: Sequence[str] = ()) -> Optional[Page]:
     return page(corps, css, largeur=max(1400, int(largeur) + 60))
 
 
+# ─── écran sans maquette : esquisse d'après les éléments de la spécification ──
+
+def _controle(el) -> str:
+    t = norm(el.type or "")
+    opts = [o for o in (el.options or []) if o]
+    if "bouton" in t or "action" in t:
+        return ""
+    if "liste" in t or "choix" in t or "select" in t:
+        return f'<div class="in sel"><span>{e(opts[0]) if opts else ""}</span><b>&#9662;</b></div>'
+    if "case" in t or "bool" in t or "coche" in t:
+        return '<div class="chk"></div>'
+    if "date" in t:
+        return '<div class="in"><span class="ph">jj/mm/aaaa</span></div>'
+    if "zone" in t or "comment" in t or "multi" in t:
+        return '<div class="in ta"></div>'
+    if any(k in t for k in ("affich", "lecture", "calcul")):
+        return '<div class="ro"></div>'
+    if any(k in t for k in ("montant", "nombre", "numer", "taux", "decimal")):
+        return '<div class="in num"></div>'
+    return '<div class="in"></div>'
+
+
+def ecran_esquisse(ui) -> Optional[Page]:
+    """Esquisse d'un écran que la fiche ne dessine pas : ses éléments, rangés en formulaire, boutons en bas."""
+    els = [x for x in (ui.elements or []) if x.nom]
+    if len(els) < 2:
+        return None
+    champs, boutons = [], []
+    for x in els:
+        t = norm(x.type or "")
+        if "bouton" in t or "action" in t:
+            boutons.append(f'<div class="btn">{e(x.nom)}</div>')
+            continue
+        large = any(k in t for k in ("zone", "comment", "multi"))
+        champs.append(f'<div class="ch{" w2" if large else ""}"><label>{e(x.nom)}{" <i>*</i>" if x.obligatoire else ""}</label>{_controle(x)}</div>')
+    propose = (ui.origine or "") == "proposé"
+    css = f"""
+.win{{width:760px;border:1.4px solid {ENCRE};border-radius:6px;overflow:hidden;background:#fff}}
+.bar{{display:flex;justify-content:space-between;align-items:center;padding:10px 16px;border-bottom:1.4px solid {ENCRE}}}
+.bar b{{font-size:15px}}.bar span{{font-size:11.5px;color:{GRIS}}}
+.form{{display:grid;grid-template-columns:1fr 1fr;gap:14px 22px;padding:18px 18px 8px}}
+.ch label{{display:block;font-size:12.5px;font-weight:bold;margin-bottom:5px}}.ch label i{{color:{PETROLE};font-style:normal}}
+.ch.w2{{grid-column:1 / span 2}}
+.in{{height:32px;border:1.2px solid {LIGNE};border-radius:4px;display:flex;align-items:center;justify-content:space-between;padding:0 10px;font-size:12.5px}}
+.in.num{{justify-content:flex-end}}.in.ta{{height:64px}}.in.sel b{{color:{GRIS};font-size:12px}}.ph{{color:{GRIS}}}
+.ro{{height:32px;border-bottom:1.2px dashed {LIGNE}}}
+.chk{{width:18px;height:18px;border:1.2px solid {LIGNE};border-radius:3px}}
+.foot{{display:flex;justify-content:flex-end;gap:10px;padding:14px 18px 16px}}
+.btn{{border:1.4px solid {PETROLE};color:{PETROLE};border-radius:4px;padding:7px 16px;font-size:12.5px;font-weight:bold}}
+.btn:last-child{{background:{PETROLE};color:#fff}}
+"""
+    corps = (f'<div class="fig"><div class="win"><div class="bar"><b>{e(ui.nom_ecran)}</b>'
+             f'<span>{"Esquisse proposée, à valider en atelier" if propose else "Esquisse d&#39;après la spécification"}</span></div>'
+             f'<div class="form">{"".join(champs)}</div>'
+             + (f'<div class="foot">{"".join(boutons)}</div>' if boutons else '<div style="height:10px"></div>')
+             + '</div><div class="leg"><span><b style="color:' + PETROLE + '">*</b> champ obligatoire</span>'
+             '<span>trait pointillé : valeur affichée, non saisie</span></div></div>')
+    return page(corps, css)
+
+
+# ─── modèle de données ───────────────────────────────────────────────────────
+
+def modele_donnees(sfd) -> Optional[Page]:
+    """Entités et leurs attributs ; un attribut présent dans deux entités les relie (il est marqué et tracé)."""
+    ents = [x for x in sfd.specifications_donnees if x.entite and x.attributs]
+    if not ents:
+        return None
+    occ: Dict[str, List[int]] = {}
+    for i, x in enumerate(ents):
+        for a in dict.fromkeys(norm(a) for a in x.attributs):
+            occ.setdefault(a, []).append(i)
+    communs = {a for a, l in occ.items() if len(l) > 1}
+    boites, wl = [], []
+    for i, x in enumerate(ents):
+        lignes = "".join(f'<div class="at{" lk" if norm(a) in communs else ""}" id="a{i}_{k}">{e(a)}</div>'
+                         for k, a in enumerate(x.attributs))
+        fn = f'<div class="fn">{e(", ".join(x.flux_associes))}</div>' if x.flux_associes else ""
+        boites.append(f'<div class="en" id="e{i}"><div class="eh">{e(x.entite)}</div><div class="ab">{lignes}</div>{fn}</div>')
+    par_ligne = min(3, len(ents))
+    # une liaison par attribut commun, entre ses deux premières entités, d'une ligne d'attribut à l'autre
+    for a in sorted(communs):
+        l = occ[a]
+        for j in l[1:]:
+            i = l[0]
+            ka = next(k for k, v in enumerate(ents[i].attributs) if norm(v) == a)
+            kb = next(k for k, v in enumerate(ents[j].attributs) if norm(v) == a)
+            gauche = (i % par_ligne) < (j % par_ligne)
+            wl.append(dict(a=f"a{i}_{ka}", sa="r" if gauche else "l", b=f"a{j}_{kb}", sb="l" if gauche else "r",
+                           curve="h", color=PETROLE, width=1.6))
+    css = f"""
+.mdl{{display:grid;grid-template-columns:repeat({par_ligne},250px);column-gap:110px;row-gap:40px;align-items:start}}
+.en{{border:1.4px solid {ENCRE};border-radius:4px;background:#fff}}
+.eh{{font-weight:bold;font-size:14px;padding:9px 12px;border-bottom:1.4px solid {ENCRE}}}
+.ab{{padding:6px 0}}.at{{font:12.5px/1.25 Consolas,'Liberation Mono',monospace;padding:3px 12px}}
+.at.lk{{color:{PETROLE};font-weight:bold}}
+.fn{{border-top:1px solid {LIGNE};padding:6px 12px;font-size:11.5px;color:{GRIS}}}
+"""
+    leg = (f'<div class="leg"><span><b style="color:{PETROLE};font-family:Consolas,monospace">attribut</b> commun à plusieurs entités, '
+           'qui les relie</span><span>en pied de chaque entité : les fonctions qui l&#39;utilisent</span></div>') if communs else \
+          '<div class="leg"><span>en pied de chaque entité : les fonctions qui l&#39;utilisent</span></div>'
+    return page(f'<div class="fig"><div class="mdl">{"".join(boites)}</div>{leg}</div>', css, wires=wl)
+
+
 def largeur_cm(img: Optional[bytes], maxi: float = 17.0) -> float:
     """Largeur d'impression d'une figure : 830 px de mise en page = 17 cm ; une petite figure n'est pas agrandie."""
     try:

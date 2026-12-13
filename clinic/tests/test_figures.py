@@ -131,7 +131,9 @@ def test_rendu_reel(monkeypatch):
     from sfd.word_pro_renderer import dessiner, render_docx_pro
     f = faits_applicatif(DETAIL, [PROC])
     figs = dessiner(_sfd(), f)
-    assert figs["contexte"][:4] == b"\x89PNG" and figs["carte"] and figs["uc"] and figs["schemas"]["SCH001"]
+    nb_f = sum(len(m.fonctions) for m in _sfd().modules)
+    assert figs["contexte"][:4] == b"\x89PNG" and figs["uc"] and figs["schemas"]["SCH001"]
+    assert bool(figs["carte"]) == (nb_f > 2)   # une carte n'apprend rien sous trois fonctions
     assert figs["maquettes"]["IHM001"][:2] == b"\xff\xd8" and figs["parcours"]["UC001"]
 
     def isolement(s):
@@ -162,3 +164,18 @@ def test_sequence_message_vers_soi_tient_dans_la_figure():
     assert float(soi.group(1)) + float(soi.group(2)) <= largeur
     assert 'class="pb app"' in pg.html and "Système BO Main" in pg.html   # le système n'est pas une personne
     assert "ACT001" not in pg.html and "Gestionnaire BOI" in pg.html
+
+
+def test_esquisse_et_modele_de_donnees():
+    from sfd.schema import InterfaceUI, ElementUI, SpecificationDonnee
+    ui = InterfaceUI(id="IHM1", nom_ecran="Écran <x>", origine="proposé", elements=[
+        ElementUI(nom="Montant", type="Montant", obligatoire=True), ElementUI(nom="Devise", type="Liste", options=["EUR"]),
+        ElementUI(nom="Valider", type="Bouton")])
+    pg = F.ecran_esquisse(ui)
+    assert "&lt;x&gt;" in pg.html and "à valider en atelier" in pg.html and 'class="btn"' in pg.html and "EUR" in pg.html
+    assert F.ecran_esquisse(InterfaceUI(id="I", nom_ecran="v", elements=[ElementUI(nom="a")])) is None
+    sfd = _sfd()
+    sfd.specifications_donnees = [SpecificationDonnee(entite="Compte", attributs=["numero_compte", "solde"]),
+                                  SpecificationDonnee(entite="Blocage", attributs=["id", "numero_compte"])]
+    pg = F.modele_donnees(sfd)
+    assert '"a": "a0_0"' in pg.html and '"b": "a1_1"' in pg.html and pg.html.count('class="at lk"') == 2

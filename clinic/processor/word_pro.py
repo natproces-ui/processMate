@@ -79,6 +79,19 @@ def _borders(table, color=LIGNE, inside_v=False, outer=True):
     tblPr.append(b)
 
 
+GRILLE, ENTETE = "8C8C8C", "D9D9D9"   # style grille : traits moyens, en-tête et libellés sur fond gris (validé sur la fiche CIH)
+
+
+def _grille(table, color=GRILLE):
+    tblPr = table._tbl.tblPr
+    b = OxmlElement("w:tblBorders")
+    for side in ("top", "left", "bottom", "right", "insideH", "insideV"):
+        el = OxmlElement(f"w:{side}")
+        el.set(qn("w:val"), "single"); el.set(qn("w:sz"), "4"); el.set(qn("w:space"), "0"); el.set(qn("w:color"), color)
+        b.append(el)
+    tblPr.append(b)
+
+
 def _cell_bottom(cell, color: str, sz: int):
     tcPr = cell._tc.get_or_add_tcPr()
     b = OxmlElement("w:tcBorders"); el = OxmlElement("w:bottom")
@@ -132,8 +145,9 @@ def _keep_next(paragraph):
 class ProDoc:
     """Un livrable Word : ProDoc(titre, sous_titre).cover(...) puis sections, tableaux, figures ; .bytes()."""
 
-    def __init__(self, title: str, subtitle: str = "", header_label: str = "", part_breaks: bool = True):
+    def __init__(self, title: str, subtitle: str = "", header_label: str = "", part_breaks: bool = True, grille: bool = False):
         self.title, self.subtitle = title, subtitle
+        self.grille = grille     # tableaux en grille complète, en-tête sur fond gris (spécifications)
         self.doc = Document()
         self._figures = 0
         self._started = False   # la première partie suit le sommaire ; les suivantes commencent une page
@@ -316,12 +330,23 @@ class ProDoc:
         if not pairs:
             return None
         t = self.doc.add_table(rows=0, cols=2); t.alignment = WD_TABLE_ALIGNMENT.LEFT
-        _borders(t, LIGNE, outer=False); _cell_margins(t, 50, 50, 0, 120)
+        if self.grille:
+            _grille(t); _cell_margins(t, 60, 60, 100, 100)
+        else:
+            _borders(t, LIGNE, outer=False); _cell_margins(t, 50, 50, 0, 120)
         for i, (k, v) in enumerate(pairs):
             row = t.add_row(); _cant_split(row); c = row.cells
             c[0].width, c[1].width = Cm(label_cm), Cm(17 - label_cm)
-            c[0].text = ""; r = c[0].paragraphs[0].add_run(k); r.font.size = Pt(9); r.font.color.rgb = rgb(GRIS)
-            c[1].text = ""; r = c[1].paragraphs[0].add_run(str(v)); r.font.size = Pt(10)
+            c[0].text = ""; r = c[0].paragraphs[0].add_run(k)
+            if self.grille:
+                _shade(c[0], ENTETE); r.font.size = Pt(9.5); r.font.bold = True; r.font.color.rgb = rgb(ENCRE)
+            else:
+                r.font.size = Pt(9); r.font.color.rgb = rgb(GRIS)
+            c[1].text = ""
+            for li, line in enumerate(str(v).split("\n")):
+                p = c[1].paragraphs[0] if li == 0 else c[1].add_paragraph()
+                p.paragraph_format.space_after = Pt(0)
+                r = p.add_run(line); r.font.size = Pt(10)
             for cc in c:
                 cc.paragraphs[0].paragraph_format.space_after = Pt(0)
                 if i < len(pairs) - 1:
@@ -333,10 +358,18 @@ class ProDoc:
               bold_first: bool = False, size: float = 9):
         t = self.doc.add_table(rows=1, cols=len(headers)); t.alignment = WD_TABLE_ALIGNMENT.CENTER
         t.autofit = False
-        _borders(t, LIGNE, outer=False); _cell_margins(t)
+        if self.grille:
+            size = max(size, 9.5)
+            _grille(t); _cell_margins(t, 70, 70, 100, 100)
+        else:
+            _borders(t, LIGNE, outer=False); _cell_margins(t)
         hdr = t.rows[0]; _repeat_header(hdr); _cant_split(hdr)
         for i, h in enumerate(headers):
-            c = hdr.cells[i]; c.vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT.BOTTOM; _cell_bottom(c, PETROLE, 12)
+            c = hdr.cells[i]
+            if self.grille:
+                c.vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT.CENTER; _shade(c, ENTETE)
+            else:
+                c.vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT.BOTTOM; _cell_bottom(c, PETROLE, 12)
             c.text = ""; p = c.paragraphs[0]; p.paragraph_format.space_after = Pt(0)
             if i in num_cols:
                 p.alignment = WD_ALIGN_PARAGRAPH.RIGHT

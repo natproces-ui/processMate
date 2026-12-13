@@ -65,8 +65,12 @@ def dessiner(sfd: SFDDocument, faits: Optional[Faits]) -> Dict[str, Any]:
     app = faits.applicatif if faits else (sfd.meta.nom_projet or "Applicatif")
 
     def tout(s: F.Session) -> Dict[str, Any]:
-        out: Dict[str, Any] = {"contexte": s.png(F.contexte(sfd, app)), "carte": s.png(F.carte_fonctionnelle(sfd)),
-                               "uc": s.png(F.cas_utilisation(sfd, app)), "maquettes": {}, "parcours": {}, "schemas": {}}
+        nb_f = sum(len(x.fonctions) for x in sfd.modules)
+        out: Dict[str, Any] = {"contexte": s.png(F.contexte(sfd, app)),
+                               # une carte n'apprend rien sous trois fonctions : les sous-parties suffisent
+                               "carte": s.png(F.carte_fonctionnelle(sfd)) if nb_f > 2 else None,
+                               "uc": s.png(F.cas_utilisation(sfd, app)), "donnees": s.png(F.modele_donnees(sfd)),
+                               "maquettes": {}, "esquisses": {}, "parcours": {}, "schemas": {}}
         out["participation"] = [s.png(p) for p in F.participation(faits)] if faits is not None else []
         vues: Dict[str, Optional[bytes]] = {}
 
@@ -80,6 +84,8 @@ def dessiner(sfd: SFDDocument, faits: Optional[Faits]) -> Dict[str, Any]:
 
         for ui in sfd.interfaces.interfaces_ui:
             out["maquettes"][ui.id] = vignette(ui.nom_ecran)
+            if not out["maquettes"][ui.id]:
+                out["esquisses"][ui.id] = s.png(F.ecran_esquisse(ui))
         for uc in sfd.cas_utilisation:
             out["parcours"][uc.id] = s.png(F.ecrans_parcourus(uc, faits, vignette))
         for sch in sfd.schemas_conceptuels:
@@ -188,7 +194,7 @@ def _ecrire(d, sfd: SFDDocument, faits: Optional[Faits], r: Rapport, scope_label
         P.h1("Acteurs")
         d.table(["Réf.", "Acteur", "Type", "Rôle", "Description"],
                 [[a.id, a.nom, a.type.capitalize() if a.type else "", a.role, a.description] for a in sfd.acteurs],
-                [1.5, 3.5, 1.8, 4.2, 6])
+                [1.9, 3.3, 1.8, 4, 6])
 
     # Cas d'utilisation
     if sfd.cas_utilisation:
@@ -220,7 +226,7 @@ def _ecrire(d, sfd: SFDDocument, faits: Optional[Faits], r: Rapport, scope_label
         P.h1("Modules et fonctions")
         if figs.get("carte"):
             d.figure(figs["carte"], f"Carte fonctionnelle de {app} par module", max_width_cm=F.largeur_cm(figs["carte"]), max_height_cm=22)
-        else:
+        elif nb_f > 2:
             d.table(["Module", "Fonctions"], [[f"{x.id} {x.nom}", "\n".join(f"{f.id} {f.nom}" for f in x.fonctions)] for x in sfd.modules],
                     [5.5, 11.5], bold_first=True)
         for mod in sfd.modules:
@@ -245,16 +251,23 @@ def _ecrire(d, sfd: SFDDocument, faits: Optional[Faits], r: Rapport, scope_label
             d.table(["Réf.", "Règle", "Nature", "Fonctions", "Source"],
                     [[x.id, x.description, TYPES_RG.get((x.type or "").lower(), x.type), _join(x.fonctions_concernees),
                       "Proposée" if x.origine == "proposé" else _join(x.sources)] for x in sfd.regles_gestion],
-                    [1.4, 8.6, 2, 2, 3])
+                    [1.9, 7.8, 2.2, 2.2, 2.9])
         else:
             d.table(["Réf.", "Règle", "Nature", "Fonctions"],
                     [[x.id, x.description, TYPES_RG.get((x.type or "").lower(), x.type), _join(x.fonctions_concernees)] for x in sfd.regles_gestion],
-                    [1.5, 10.5, 2.2, 2.8])
+                    [1.9, 10.1, 2.2, 2.8])
 
     # Données
     if sfd.specifications_donnees:
         P.h1("Données")
-        for e in sfd.specifications_donnees:
+        if figs.get("donnees"):
+            d.figure(figs["donnees"], f"Modèle de données de {app} : entités, attributs et liens",
+                     max_width_cm=F.largeur_cm(figs["donnees"]), max_height_cm=20)
+        if figs.get("donnees"):
+            # les attributs sont dans la figure : un tableau des entités suffit
+            d.table(["Entité", "Rôle", "Fonctions"], [[x.entite, x.description, _join(x.flux_associes)]
+                                                     for x in sfd.specifications_donnees], [4, 10, 3], bold_first=True)
+        for e in ([] if figs.get("donnees") else sfd.specifications_donnees):
             P.h2(e.entite)
             if e.description:
                 d.para(e.description)
@@ -277,6 +290,11 @@ def _ecrire(d, sfd: SFDDocument, faits: Optional[Faits], r: Rapport, scope_label
                 if (figs.get("maquettes") or {}).get(s.id):
                     d.figure(figs["maquettes"][s.id], f"Maquette de l'écran « {s.nom_ecran} » (fiche de {app})",
                              max_width_cm=17, max_height_cm=13, border=True)
+                elif (figs.get("esquisses") or {}).get(s.id):
+                    png = figs["esquisses"][s.id]
+                    d.figure(png, f"Esquisse de l'écran « {s.nom_ecran} » d'après ses éléments"
+                             + (", à valider en atelier" if s.origine == "proposé" else ""),
+                             max_width_cm=F.largeur_cm(png), max_height_cm=14)
                 if s.elements:
                     with_origin = any(e.origine for e in s.elements)
                     head = ["Élément", "Type", "Description", "Obligatoire"] + (["Origine"] if with_origin else [])
@@ -285,17 +303,17 @@ def _ecrire(d, sfd: SFDDocument, faits: Optional[Faits], r: Rapport, scope_label
                         desc = e.description + (("\n" if e.description else "") + "Valeurs : " + ", ".join(e.options) if e.options else "")
                         row = [e.nom, e.type, desc, "Oui" if e.obligatoire else "Non"]
                         rows.append(row + ([ORIGINES.get(e.origine, e.origine)] if with_origin else []))
-                    d.table(head, rows, [4, 2.2, 7, 2, 1.8] if with_origin else [4, 2.2, 8.6, 2.2], bold_first=True)
+                    d.table(head, rows, [3.8, 2.2, 6.3, 2.5, 2.2] if with_origin else [4, 2.2, 8.3, 2.5], bold_first=True)
         if ext:
             P.h2("Échanges avec les autres applicatifs")
             sens = {"entrant": "Entrant", "sortant": "Sortant", "deux sens": "Deux sens"}
             if any(F.sens_echange(x) for x in ext):
                 d.table(["Réf.", "Applicatif", "Sens", "Échange", "Format"],
                         [[x.id, x.systeme_tiers or x.nom, sens.get(F.sens_echange(x), "À préciser"), F.sans_sens(x.description),
-                          x.format_echange] for x in ext], [1.5, 3.2, 1.8, 7.7, 2.8])
+                          x.format_echange] for x in ext], [1.9, 3.2, 1.9, 7.2, 2.8])
             else:
                 d.table(["Réf.", "Applicatif", "Échange", "Format"],
-                        [[x.id, x.systeme_tiers or x.nom, x.description, x.format_echange] for x in ext], [1.5, 3.5, 9, 3])
+                        [[x.id, x.systeme_tiers or x.nom, x.description, x.format_echange] for x in ext], [1.9, 3.4, 8.7, 3])
 
     # Exigences non fonctionnelles
     enf = sfd.exigences_non_fonctionnelles
@@ -322,7 +340,7 @@ def _ecrire(d, sfd: SFDDocument, faits: Optional[Faits], r: Rapport, scope_label
             vues.add((p.titre, p.ref))
             for i, e in enumerate(p.etapes):
                 lignes.append(["" if i else p.libelle, e.id, e.libelle, _join(couvrant(cov, p, e.id)) or "À couvrir"])
-        d.table(["Procédure", "Étape", "Libellé", "Fonctions"], lignes, [5.6, 1.2, 7.6, 2.6], num_cols=[1], size=8.5)
+        d.table(["Procédure", "Étape", "Libellé", "Fonctions"], lignes, [5.2, 1.6, 7.6, 2.6], num_cols=[1], size=8.5)
     elif sfd.matrice_tracabilite:
         P.h1("Traçabilité")
         d.table(["Source", "Besoin", "Fonctions"],
@@ -352,7 +370,7 @@ def _ecrire(d, sfd: SFDDocument, faits: Optional[Faits], r: Rapport, scope_label
 def _rendre(factory: Callable, sfd: SFDDocument, scope_label: str, faits: Optional[Faits], rapport: Optional[Rapport]) -> bytes:
     if rapport is None:
         sfd, rapport = controler(sfd, faits)
-    d = factory(sfd.meta.nom_projet, scope_label, header_label=sfd.meta.nom_projet)
+    d = factory(sfd.meta.nom_projet, scope_label, header_label=sfd.meta.nom_projet, grille=True)
     _ecrire(d, sfd, faits, rapport, scope_label, dessiner(sfd, faits))
     return d.bytes()
 

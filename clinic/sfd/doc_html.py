@@ -43,6 +43,9 @@ table.t th{{text-align:left;font-weight:bold;padding:6px 8px;border-bottom:2px s
 table.t td{{padding:6px 8px;border-bottom:1px solid {LIGNE};vertical-align:top}}
 table.t td.n,table.t th.n{{text-align:right}}table.t td.b{{font-weight:bold}}
 table.t .k{{color:{GRIS}}}
+table.g td,table.g th{{border:1px solid #8C8C8C;padding:7px 9px}}
+table.g th{{background:#D9D9D9;vertical-align:middle}}
+table.kv.g td:first-child{{background:#D9D9D9;color:{ENCRE};font-weight:bold;font-size:13px}}
 table.kv{{border-collapse:collapse;width:100%;margin:0 0 12px}}
 table.kv td{{padding:5px 12px 5px 0;border-bottom:1px solid {LIGNE};vertical-align:top}}
 table.kv td:first-child{{color:{GRIS};font-size:12.5px;width:28%}}
@@ -69,8 +72,9 @@ def _lines(s) -> str:
 class HtmlDoc:
     """Même interface que ProDoc pour ce que les spécifications utilisent ; .bytes() renvoie la page HTML."""
 
-    def __init__(self, title: str, subtitle: str = "", header_label: str = "", part_breaks: bool = True):
+    def __init__(self, title: str, subtitle: str = "", header_label: str = "", part_breaks: bool = True, grille: bool = False):
         self.title, self.subtitle = title, subtitle
+        self.g = " g" if grille else ""
         self.parts: List[str] = []
         self.heads: List[Tuple[int, str, str]] = []
         self._figures = 0
@@ -124,7 +128,7 @@ class HtmlDoc:
     def fields(self, pairs: Sequence[tuple], label_cm: float = 4):
         pairs = [(k, v) for k, v in pairs if v]
         if pairs:
-            self.parts.append('<table class="kv">' + "".join(f"<tr><td>{_e(k)}</td><td>{_lines(v)}</td></tr>" for k, v in pairs) + "</table>")
+            self.parts.append(f'<table class="kv{self.g}">' + "".join(f"<tr><td>{_e(k)}</td><td>{_lines(v)}</td></tr>" for k, v in pairs) + "</table>")
 
     def table(self, headers: Sequence[str], rows: Sequence[Sequence], widths_cm: Sequence[float] = (), num_cols: Sequence[int] = (),
               bold_first: bool = False, size: float = 9):
@@ -148,7 +152,7 @@ class HtmlDoc:
                 cls = "n" if i in num_cols else ("b" if bold_first and i == 0 else "")
                 tds.append(f'<td{" class=" + chr(34) + cls + chr(34) if cls else ""}>{"<br>".join(out)}</td>')
             body.append("<tr>" + "".join(tds) + "</tr>")
-        self.parts.append(f'<div class="scroll"><table class="t"><colgroup>{cols}</colgroup><thead><tr>{th}</tr></thead>'
+        self.parts.append(f'<div class="scroll"><table class="t{self.g}"><colgroup>{cols}</colgroup><thead><tr>{th}</tr></thead>'
                           f'<tbody>{"".join(body)}</tbody></table></div>')
 
     def figure(self, data, caption: str, max_width_cm: float = 17, max_height_cm: float = 21, border: bool = False):
