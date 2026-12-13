@@ -719,6 +719,135 @@ table.mx{{border-collapse:collapse;font-size:12.5px}}
     return out
 
 
+# ─── logigramme (arbre de décision, flux) : disposé par ELK ──────────────────
+
+_ELK: Optional[str] = None
+
+
+def _elk() -> str:
+    """Moteur de disposition ELK (elkjs 0.9.3, EPL-2.0, sfd/vendor), inclus dans la page : aucun accès au réseau."""
+    global _ELK
+    if _ELK is None:
+        with open(os.path.join(os.path.dirname(__file__), "vendor", "elk.bundled.js"), encoding="utf-8") as f:
+            _ELK = f.read().replace("</script", "<\\/script")
+    return _ELK
+
+
+_OUI = re.compile(r"^\s*(oui|yes|ok|conforme|valid|accept|suffisant|favorable)", re.I)
+
+ARBRE_JS = r"""
+(async () => {
+ const D = JSON.parse(document.getElementById('data').textContent);
+ const mes = document.getElementById('mes'), taille = {};
+ for (const n of D.noeuds) {
+   const el = document.createElement('div'); el.className = 'tx ' + n.forme; el.textContent = n.libelle; mes.appendChild(el);
+   const r = el.getBoundingClientRect(); let w = Math.ceil(r.width) + 26, h = Math.ceil(r.height) + 18;
+   if (n.forme === 'decision') { w = Math.ceil(r.width * 1.55) + 30; h = Math.ceil(r.height * 1.6) + 30; }
+   taille[n.id] = [w, h];
+ }
+ const lab = t => { if (!t) return []; const el = document.createElement('span'); el.className = 'lb'; el.textContent = t; mes.appendChild(el);
+   const r = el.getBoundingClientRect();
+   // libellé au départ de la liaison, place réservée par ELK (pas de chevauchement avec les nœuds voisins)
+   return [{text: t, width: Math.ceil(r.width) + 6, height: Math.ceil(r.height) + 2,
+            layoutOptions: {'elk.edgeLabels.placement': 'TAIL', 'elk.edgeLabels.inline': 'false'}}]; };
+ const sorties = {};
+ for (const l of D.liens) (sorties[l.de] = sorties[l.de] || []).push(l);
+ const ports = {}, bout = {};
+ for (const n of D.noeuds) {
+   if (n.forme !== 'decision') continue;
+   const [w, h] = taille[n.id];
+   ports[n.id] = [{id: n.id + '_N', x: w / 2, y: 0, layoutOptions: {'elk.port.side': 'NORTH'}},
+                  {id: n.id + '_S', x: w / 2, y: h, layoutOptions: {'elk.port.side': 'SOUTH'}},
+                  {id: n.id + '_E', x: w, y: h / 2, layoutOptions: {'elk.port.side': 'EAST'}},
+                  {id: n.id + '_W', x: 0, y: h / 2, layoutOptions: {'elk.port.side': 'WEST'}}];
+   const out = (sorties[n.id] || []).slice().sort((a, b) => b.principal - a.principal);
+   out.forEach((l, i) => { bout[l.k + 's'] = n.id + ['_S', '_E', '_W', '_S'][Math.min(i, 3)]; });
+ }
+ for (const l of D.liens) if (ports[l.vers]) bout[l.k + 't'] = l.vers + '_N';
+ const g = {id: 'g', layoutOptions: {
+   'elk.algorithm': 'layered', 'elk.direction': 'DOWN', 'elk.edgeRouting': 'ORTHOGONAL',
+   'elk.layered.spacing.nodeNodeBetweenLayers': '44', 'elk.spacing.nodeNode': '30', 'elk.spacing.edgeNode': '16',
+   'elk.layered.spacing.edgeNodeBetweenLayers': '20', 'elk.spacing.edgeLabel': '3', 'elk.spacing.edgeEdge': '14',
+   'elk.layered.nodePlacement.strategy': 'BRANDES_KOEPF', 'elk.layered.nodePlacement.bk.fixedAlignment': 'BALANCED',
+   'elk.layered.considerModelOrder.strategy': 'NODES_AND_EDGES', 'elk.padding': '[top=6,left=6,bottom=6,right=6]'},
+  children: D.noeuds.map(n => ({id: n.id, width: taille[n.id][0], height: taille[n.id][1],
+     ports: ports[n.id] || [], layoutOptions: ports[n.id] ? {'elk.portConstraints': 'FIXED_POS'} : {}})),
+  edges: D.liens.map(l => ({id: 'e' + l.k, sources: [bout[l.k + 's'] || l.de], targets: [bout[l.k + 't'] || l.vers],
+     labels: lab(l.libelle), layoutOptions: {'elk.layered.priority.straightness': l.principal ? '20' : '1',
+     'elk.layered.priority.direction': l.principal ? '10' : '1'}}))};
+ const res = await new ELK().layout(g);
+ // cadre au plus juste de ce qui est dessiné (ELK peut réserver de la place inutilisée à droite)
+ let mx = 0;
+ for (const c of res.children) mx = Math.max(mx, c.x + c.width);
+ for (const e of res.edges) {
+   for (const l of e.labels || []) mx = Math.max(mx, l.x + l.width);
+   for (const s of e.sections || []) for (const p of [s.startPoint, ...(s.bendPoints || []), s.endPoint]) mx = Math.max(mx, p.x);
+ }
+ const NS = 'http://www.w3.org/2000/svg', W = Math.min(res.width, mx + 8) + 12, H = res.height + 12;
+ let svg = `<svg xmlns="${NS}" width="${W}" height="${H}" viewBox="-6 -6 ${W} ${H}" style="position:absolute;left:0;top:0"><defs><marker id="f" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="${D.encre}"/></marker></defs>`;
+ const esc = t => t.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+ for (const e of res.edges) for (const s of e.sections || []) {
+   const pts = [s.startPoint, ...(s.bendPoints || []), s.endPoint].map(p => p.x + ',' + p.y).join(' ');
+   svg += `<polyline points="${pts}" fill="none" stroke="${D.encre}" stroke-width="1.3" marker-end="url(#f)"/>`;
+ }
+ let html = '';
+ for (const c of res.children) {
+   const n = D.noeuds.find(x => x.id === c.id);
+   if (n.forme === 'decision') svg += `<polygon points="${c.x + c.width / 2},${c.y} ${c.x + c.width},${c.y + c.height / 2} ${c.x + c.width / 2},${c.y + c.height} ${c.x},${c.y + c.height / 2}" fill="#fff" stroke="${D.petrole}" stroke-width="1.8"/>`;
+   html += `<div class="nd ${n.forme}" style="left:${c.x + 6}px;top:${c.y + 6}px;width:${c.width}px;height:${c.height}px"><div class="tx ${n.forme}">${esc(n.libelle)}</div></div>`;
+ }
+ for (const e of res.edges) for (const l of e.labels || [])
+   html += `<span class="lb" style="left:${l.x + 6}px;top:${l.y + 6}px">${esc(l.text)}</span>`;
+ const z = document.getElementById('zone'); z.style.width = W + 'px'; z.style.height = H + 'px';
+ z.innerHTML = svg + '</svg>' + html;
+ mes.remove();
+ document.body.dataset.ok = '1';
+})().catch(() => { document.body.dataset.ok = '0'; });
+"""
+
+
+def arbre(sch) -> Optional[Page]:
+    """Logigramme d'un schéma à nœuds (début, action, décision, fin) disposé par ELK : chemin principal droit,
+    autres sorties d'une décision sur ses pointes, liaisons à angles droits, libellés Oui / Non lisibles."""
+    noeuds = [n for n in (getattr(sch, "noeuds", None) or []) if n.id]
+    ids = {n.id for n in noeuds}
+    liens = [l for l in (getattr(sch, "liens", None) or []) if l.de in ids and l.vers in ids]
+    if len(noeuds) < 2 or not liens or len(noeuds) > 60:
+        return None
+    formes = {"debut", "fin", "decision", "action"}
+    par_source: Dict[str, list] = {}
+    for l in liens:
+        par_source.setdefault(l.de, []).append(l)
+    sym = lambda t: str(t or "").replace(">=", "≥").replace("<=", "≤").replace("!=", "≠")
+    data_liens = []
+    for k, l in enumerate(liens):
+        freres = par_source[l.de]
+        # sortie principale : « Oui » ou équivalent, sinon la première ; une sortie unique l'est toujours
+        principal = len(freres) == 1 or bool(_OUI.match(l.libelle or "")) or (
+            not any(_OUI.match(x.libelle or "") for x in freres) and l is freres[0])
+        data_liens.append({"k": k, "de": l.de, "vers": l.vers, "libelle": sym(l.libelle), "principal": principal})
+    data = {"noeuds": [{"id": n.id, "forme": n.forme if n.forme in formes else "action", "libelle": sym(n.libelle)} for n in noeuds],
+            "liens": data_liens, "encre": ENCRE, "petrole": PETROLE}
+    css = f"""
+#zone{{position:relative}}
+#mes{{position:absolute;left:-9999px;top:0}}
+.tx{{font-size:12.5px;line-height:1.3;text-align:center;max-width:210px;display:inline-block}}
+.tx.decision{{max-width:150px}}.tx.debut,.tx.fin{{max-width:200px}}
+.nd{{position:absolute;display:flex;align-items:center;justify-content:center}}
+.nd.action{{border:1.3px solid {ENCRE};border-radius:4px;background:#fff}}
+.nd.debut{{border:2px solid {PETROLE};border-radius:999px;background:#fff}}
+.nd.fin{{border:1.3px solid {ENCRE};border-radius:999px;background:#fff;outline:1.3px solid {ENCRE};outline-offset:2px}}
+.nd .tx{{display:block}}
+.lb{{position:absolute;font-size:11.5px;font-weight:bold;color:{ENCRE};background:#fff;padding:0 3px;white-space:nowrap}}
+"""
+    # libellés passés en JSON et posés en texte : jamais interprétés comme du HTML
+    blob = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
+    corps = f'<div class="fig"><div id="zone"></div><div id="mes"></div></div><script type="application/json" id="data">{blob}</script>'
+    doc = (f'<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><style>{CSS}{css}</style></head>'
+           f"<body>{corps}<script>{_elk()}</script><script>{ARBRE_JS}</script></body></html>")
+    return Page(doc)
+
+
 def largeur_cm(img: Optional[bytes], maxi: float = 17.0) -> float:
     """Largeur d'impression d'une figure : 830 px de mise en page = 17 cm ; une petite figure n'est pas agrandie."""
     try:

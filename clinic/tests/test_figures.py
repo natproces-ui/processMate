@@ -182,3 +182,19 @@ def test_esquisse_et_modele_de_donnees():
                                   SpecificationDonnee(entite="Blocage", attributs=["id", "numero_compte"])]
     pg = F.modele_donnees(sfd)
     assert '"a": "a0_0"' in pg.html and '"b": "a1_1"' in pg.html and pg.html.count('class="at lk"') == 2
+
+
+def test_arbre_libelles_en_donnees_et_cas_degeneres():
+    from sfd.schema import SchemaConceptuel
+    sch = SchemaConceptuel(id="SCH002", titre="Décision", type="decision",
+                           noeuds=[{"id": "a", "libelle": "Début", "forme": "debut"},
+                                   {"id": "b", "libelle": "Montant >= 10 000 </script><b>x</b> ?", "forme": "decision"},
+                                   {"id": "c", "libelle": "Valider", "forme": "action"},
+                                   {"id": "d", "libelle": "Fin", "forme": "fin"}],
+                           liens=[{"de": "a", "vers": "b"}, {"de": "b", "vers": "c", "libelle": "Oui"},
+                                  {"de": "b", "vers": "d", "libelle": "Non"}, {"de": "c", "vers": "d"}])
+    page = F.arbre(sch)
+    assert page is not None and page.js
+    data = page.html.split('id="data">', 1)[1].split("</script>", 1)[0]
+    assert "<\\/script>" in data and "≥" in data and "<b>" not in page.html.split("<body>", 1)[1].split('id="data"')[0]
+    assert F.arbre(SchemaConceptuel(id="S", titre="t", noeuds=[{"id": "a", "libelle": "x"}])) is None

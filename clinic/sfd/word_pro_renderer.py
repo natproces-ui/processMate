@@ -114,8 +114,9 @@ def dessiner(sfd: SFDDocument, faits: Optional[Faits]) -> Dict[str, Any]:
             groupes, fonctions = _tracabilite(sfd, faits)
             out["matrice"] = [s.png(p) for p in F.matrice(groupes, fonctions)]
         for sch in sfd.schemas_conceptuels:
-            # séquences dessinées ici ; logigrammes par Graphviz, qui place mieux décisions et libellés
-            out["schemas"][sch.id] = s.png(F.sequence(sch, app, _personnes(sfd)))
+            # séquences dessinées ici ; logigrammes disposés par ELK (Graphviz en repli si le dessin échoue)
+            out["schemas"][sch.id] = s.png(F.sequence(sch, app, _personnes(sfd)) if getattr(sch, "messages", None)
+                                           else F.arbre(sch))
         return out
 
     return F.executer(tout) or {}
