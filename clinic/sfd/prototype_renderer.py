@@ -9,7 +9,6 @@ la spécification. Le fichier s'ouvre hors ligne dans un navigateur (pas de dép
 import html
 import json
 import re
-import unicodedata
 from typing import Dict, List, Optional
 
 from manager.tool_references import norm
@@ -17,30 +16,7 @@ from manager.tool_references import norm
 from .schema import SFDDocument
 from .sources import Faits
 
-_STOP = {"des", "les", "une", "pour", "avec", "dans", "sur", "par", "aux", "du", "de", "la", "le", "et", "ou", "en", "un", "au"}
-
-
-def _key(text: str) -> str:
-    s = unicodedata.normalize("NFKD", text or "").encode("ascii", "ignore").decode().lower()
-    return re.sub(r"[^a-z0-9]+", " ", s)
-
-
-def _words(text: str) -> List[str]:
-    return [w for w in _key(text).split() if len(w) > 2 and w not in _STOP]
-
-
-def _base(w: str) -> str:
-    return w[:-1] if len(w) > 3 and w[-1] in "sx" else w
-
-
-def _mentions(text: str, name: str) -> bool:
-    """Le texte cite-t-il ce nom ? Tous ses mots significatifs y figurent, entiers, au singulier ou au pluriel
-    (message/messages oui ; utilisateur/utilisation non, émission/émettre non)."""
-    ws = _words(name)
-    if not ws:
-        return False
-    present = {_base(w) for w in _words(text)}
-    return all(_base(w) in present for w in ws)
+from .regles_ecrans import key as _key, mentions as _mentions, procedures_ecrans, regles_ecran, words as _words
 
 
 def _screen_for_step(text: str, screens: List[Dict], previous: Optional[int]) -> Optional[int]:
@@ -59,11 +35,19 @@ def _screen_for_step(text: str, screens: List[Dict], previous: Optional[int]) ->
 
 
 def _options(element) -> List[str]:
-    """Valeurs proposées d'une liste : celles que la description donne en exemple (« ex. MT103 »), sinon aucune."""
-    m = re.findall(r"(?:ex\.|exemple|par exemple)\s*:?\s*([^)\n;]+)", element.description or "", flags=re.I)
+    """Valeurs proposées d'une liste : celles que la description énumère (« (En cours, Réglée, Contestée) »,
+    « valeurs : A, B ou C ») ou donne en exemple (« ex. MT103 »), sinon aucune."""
+    desc = element.description or ""
+    chunks = re.findall(r"(?:ex\.|exemple|par exemple|valeurs?(?: possibles)?|choix)\s*:?\s*([^)\n;]+)", desc, flags=re.I)
+    chunks += [c for c in re.findall(r"\(([^()]+)\)", desc) if re.search(r",| ou ", c)]
+    # « Classification du concours : A, B, C ou D. »
+    chunks += [c for c in re.findall(r":\s*([^:()\n]+?)\.?\s*$", desc) if re.search(r",| ou ", c)]
     vals: List[str] = []
-    for chunk in m:
-        vals += [v.strip(" .") for v in re.split(r",| ou ", chunk) if v.strip(" .")]
+    for chunk in chunks:
+        for v in re.split(r",| ou ", chunk):
+            v = v.strip(" .…")
+            if v and len(v) <= 40 and v not in vals:
+                vals.append(v)
     return vals[:12]
 
 
@@ -88,6 +72,17 @@ def _cond(r) -> Optional[Dict]:
             "champ_cible": c.champ_cible}
 
 
+def _automatique(texte: str, app: str, humains: List[str]) -> bool:
+    """Étape réalisée par l'applicatif : il en est le sujet (« TI+ génère… », « Le système… »), ou elle se fait
+    « automatiquement » sans qu'un acteur humain en soit le sujet."""
+    t = texte or ""
+    if re.match(rf"\s*(le système|l['’]applicatif|{app})(?![\w+])", t, re.I):
+        return True
+    if any(_mentions(t, h) for h in humains):
+        return False   # un acteur humain agit dans l'étape, même si une partie se fait automatiquement
+    return bool(re.search(r"\bautomatique(ment)?\b", t, re.I))
+
+
 def build_model(sfd: SFDDocument, faits: Optional[Faits] = None) -> Dict:
     acteurs = {a.id: a.nom for a in sfd.acteurs}
     screens = []
@@ -99,17 +94,17 @@ def build_model(sfd: SFDDocument, faits: Optional[Faits] = None) -> Dict:
                         "acteur": acteurs.get(s.acteur, s.acteur), "champs": champs})
     maquettes = {norm(e.nom): e.html for e in (faits.ecrans if faits else []) if e.html}
     css = _css_maquette(faits.design_css) if faits and maquettes else ""
+    procs = procedures_ecrans(sfd, faits)
+    app = re.escape(faits.applicatif) if faits else r"(?!x)x"
+    tiers = {norm(x.systeme_tiers or x.nom) for x in sfd.interfaces.interfaces_externes}
+    humains = [a.nom for a in sfd.acteurs if norm(a.nom) not in tiers and not (faits and norm(a.nom) == norm(faits.applicatif))]
     for s in screens:
         s["maquette"] = maquettes.get(norm(s["nom"]), "") if css else ""
         noms = [f["nom"] for f in s["champs"]]
         if s["maquette"]:   # libellés de la maquette : une règle peut porter sur un champ qu'elle seule montre
             noms += [html.unescape(re.sub(r"<[^>]+>", "", m)).strip() for m in re.findall(r"<label[^>]*>(.*?)</label>", s["maquette"], re.S)]
-        def porte(r) -> bool:
-            if _mentions(r.description, s["nom"]) or any(len(_words(n)) > 1 and _mentions(r.description, n) for n in noms):
-                return True
-            c = r.condition
-            return bool(c and c.champ.strip() and c.operateur.strip() and any(_key(c.champ).strip() == _key(n).strip() for n in noms))
-        s["regles"] = [{"id": r.id, "texte": r.description, "cond": _cond(r)} for r in sfd.regles_gestion if porte(r)]
+        s["regles"] = [{"id": r.id, "texte": r.description, "cond": _cond(r)}
+                       for r in regles_ecran(sfd, s["nom"], noms, procs.get(norm(s["nom"]), set()))]
     cas = []
     for uc in sfd.cas_utilisation:
         steps, prev = [], None
@@ -121,7 +116,7 @@ def build_model(sfd: SFDDocument, faits: Optional[Faits] = None) -> Dict:
                 idx = _screen_for_step(st.description, screens, prev)
             prev = idx if idx is not None else prev
             steps.append({"n": st.numero, "texte": st.description, "ecran": idx,
-                          "systeme": bool(re.match(r"\s*(le système|l'applicatif|l’applicatif)", st.description, re.I))})
+                          "systeme": _automatique(st.description, app, humains)})
         cas.append({"id": uc.id, "nom": uc.nom, "acteur": acteurs.get(uc.acteur_principal, uc.acteur_principal),
                     "preconditions": uc.preconditions, "postconditions": uc.postconditions,
                     "variantes": uc.flux_alternatifs + uc.flux_erreur, "etapes": steps})
@@ -207,17 +202,28 @@ function vraie(c, v){
   return null;
 }
 const designe = (champ, nom) => { const a = key(champ), b = key(nom); return !!a && !!b && (a === b || (' ' + b + ' ').includes(' ' + a + ' ')); };
-// valeurs : [[nom du champ, valeur saisie]] ; renvoie les règles de l'écran avec leur état
+// valeurs : [[nom du champ, valeur saisie]] ; renvoie les règles de l'écran avec leur état (même logique que
+// sfd/regles_ecrans.py) : un seuil en MAD se compare à la contre-valeur, sinon la règle est non évaluable
 function evaluer(i, valeurs){
   return M.ecrans[i].regles.map(r => {
     if (!r.cond) return {r, etat: null};
     const f = valeurs.find(([nom]) => designe(r.cond.champ, nom));
     if (!f) return {r, etat: null};
-    // seuil exprimé dans une devise (MAD, EUR…) : ne vaut que pour un montant saisi dans cette devise
-    const u = (r.cond.unite || '').trim().toUpperCase(), d = valeurs.find(([nom]) => key(nom) === 'devise');
-    const saisie = d && String(d[1]).trim().toUpperCase().slice(0, 3);
-    if (/^[A-Z]{3}$/.test(u) && /^[A-Z]{3}$/.test(saisie || '') && saisie !== u)
-      return {r, etat: false, champ: f[0], note: `montant en ${saisie}, seuil en ${u}`};
+    const u = (r.cond.unite || '').trim(), U = u.toUpperCase(), d = valeurs.find(([nom]) => key(nom) === 'devise');
+    const saisie = d ? String(d[1]).trim().toUpperCase().slice(0, 3) : '';
+    if (/^[A-Z]{3}$/.test(saisie)) {
+      if (/^[A-Za-z]{3}$/.test(u) && saisie !== U) {
+        const cv = valeurs.find(([n, v]) => key(n).includes('contre valeur') && (!/[A-Za-z]{3}/.test(v) || String(v).toUpperCase().includes(U)));
+        const co = valeurs.find(([n, v]) => key(n).startsWith('cours') && nombre(v));
+        if (cv && nombre(cv[1]) !== null) return {r, etat: vraie(r.cond, cv[1]), champ: f[0], note: `contre-valeur ${String(cv[1]).trim()}`};
+        if (co && U === 'MAD' && nombre(f[1]) !== null) {
+          const x = nombre(f[1]) * nombre(co[1]);
+          return {r, etat: vraie(r.cond, String(x)), champ: f[0], note: `contre-valeur ${x.toLocaleString('fr-FR', {maximumFractionDigits: 2})} MAD`};
+        }
+        return {r, etat: null, champ: f[0], note: `non évaluable : montant en ${saisie}, seuil en ${U}, contre-valeur inconnue`};
+      }
+      if (/^devises?$/i.test(u) && saisie === 'MAD') return {r, etat: false, champ: f[0], note: 'montant en MAD, seuil en devises'};
+    }
     return {r, etat: vraie(r.cond, f[1]), champ: f[0]};
   });
 }
@@ -240,7 +246,8 @@ function appliquer(i, valeurs, poser){
   res.forEach(({r, etat, note}) => {
     const li = document.querySelector(`#regles li[data-r="${CSS.escape(r.id)}"]`); if (!li) return;
     li.classList.toggle('vraie', etat === true);
-    li.querySelector('.etat').textContent = etat === true ? 'S\'applique' : etat === false ? 'Ne s\'applique pas' + (note ? ` (${note})` : '') : '';
+    li.querySelector('.etat').textContent = (etat === true ? 'S\'applique' : etat === false ? 'Ne s\'applique pas' : note ? 'Non évaluable' : '')
+      + (note ? ` (${note.replace(/^non évaluable : /, '')})` : '');
   });
   poser(res.filter(x => x.etat === true && x.r.cond).map(({r, champ}) => ({cible: r.cond.champ_cible || champ, texte: `${r.id} : ${r.cond.effet}`})));
 }

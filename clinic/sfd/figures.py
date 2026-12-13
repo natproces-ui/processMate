@@ -492,19 +492,33 @@ def sequence(sch, app: str, personnes: Sequence[str] = ()) -> Optional[Page]:
     SOI = 230                                        # libellé d'un message vers soi-même, à droite de la boucle
     X0 = BOITE / 2 + 12
     xs = [X0 + i * W for i in range(len(parts))]
-    soi_dernier = any(m.de == m.vers and idx[m.de] == len(parts) - 1 for m in msgs)
-    largeur = xs[-1] + (BOUCLE + 14 + SOI + 10 if soi_dernier else X0)
+    # un libellé vers soi-même déborde à droite de sa boucle : la figure s'élargit s'il dépasse la dernière colonne
+    fin_soi = max((xs[idx[m.de]] + BOUCLE + 10 + SOI + 10 for m in msgs if m.de == m.vers), default=0)
+    largeur = max(xs[-1] + X0, fin_soi)
 
     def place(m) -> Tuple[float, float]:
         a, b = xs[idx[m.de]], xs[idx[m.vers]]
-        if a == b:
-            return a + BOUCLE + 10, (SOI if idx[m.de] == len(parts) - 1 else W - BOUCLE - 22)
+        if a == b:   # libellé sur fond blanc : il peut passer sur les lignes de vie voisines, jamais être coupé
+            return a + BOUCLE + 10, SOI
         return min(a, b) + 14, abs(b - a) - 28
+
+    def nb_lignes(texte: str, larg: float) -> int:
+        """Lignes du libellé coupé aux mots, comme le navigateur (largeur moyenne d'un caractère majorée)."""
+        n, cur, utile = 1, 0.0, larg - 8
+        for mot in texte.split():
+            w = len(mot) * 7.0
+            if cur and cur + 4 + w > utile:
+                n, cur = n + 1, w
+            else:
+                cur += (4 if cur else 0) + w
+            while cur > utile:   # mot plus long que la ligne
+                n, cur = n + 1, cur - utile
+        return n
 
     rangs, y = [], HEAD + 14
     for m in msgs:
         larg = place(m)[1]
-        lignes = max(1, math.ceil(len(m.texte) * CAR / (larg - 8)))
+        lignes = nb_lignes(m.texte, larg)
         if m.de == m.vers:                           # libellé à côté de la boucle : il prend sa hauteur propre
             y += max(26, lignes * LIGNE_TXT + 4)
         else:

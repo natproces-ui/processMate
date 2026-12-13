@@ -13,6 +13,8 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from manager.tool_references import mentions, norm
 
+from .regles_ecrans import champs_maquette
+
 TYPES_CHAMP = {"nombre": "Nombre", "montant": "Montant", "date": "Date", "texte": "Texte", "liste": "Liste",
                "affichage": "Affichage", "case": "Case à cocher", "booleen": "Case à cocher"}
 
@@ -103,8 +105,12 @@ def faits_applicatif(detail: Dict[str, Any], procedures: List[Dict[str, Any]]) -
     # « obligatoire » est une case à cocher : non cochée partout, elle n'a simplement pas été renseignée
     renseigne = any(c.get("required") for s in detail.get("screens") or [] for c in s.get("fields") or [])
     for s in detail.get("screens") or []:
+        # case non renseignée : la maquette de l'écran le dit (libellé marqué obligatoire), sinon on ne sait pas
+        mq = {norm(lib): req for lib, _, req in champs_maquette(s.get("html") or "")} if not renseigne else {}
+        mq = mq if any(mq.values()) else {}
         champs = [Champ(nom=c.get("name") or c.get("field_name") or "", type=_type(c.get("field_type")),
-                        obligatoire=bool(c.get("required")) if renseigne else None, exemple=str(c.get("example_value") or ""))
+                        obligatoire=bool(c.get("required")) if renseigne else mq.get(norm(c.get("name") or c.get("field_name") or "")),
+                        exemple=str(c.get("example_value") or ""))
                   for c in s.get("fields") or []]
         f.ecrans.append(Ecran(id=str(s.get("id")), nom=s.get("name") or "", description=s.get("description") or "",
                               champs=[c for c in champs if c.nom], html=s.get("html") or ""))

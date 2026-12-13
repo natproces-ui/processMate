@@ -14,6 +14,7 @@ from typing import Dict, List, Optional, Tuple
 
 from manager.tool_references import norm
 
+from . import regles_ecrans as RE
 from .schema import ElementUI, InterfaceUI, SFDDocument
 from .sources import Faits, Procedure
 
@@ -87,6 +88,7 @@ def _ecrans(sfd: SFDDocument, faits: Faits, r: Rapport):
             if c.obligatoire is not None:
                 obligatoire = c.obligatoire
             elements.append(ElementUI(nom=c.nom, type=c.type or (old.type if old else ""), obligatoire=obligatoire,
+                                      obligatoire_inconnu=c.obligatoire is None,
                                       description=(old.description if old else "") or (f"Exemple : {c.exemple}" if c.exemple and c.type != "Liste" else ""),
                                       options=c.options, origine="fiche"))
             r.champs_fiche += 1
@@ -96,9 +98,12 @@ def _ecrans(sfd: SFDDocument, faits: Faits, r: Rapport):
             r.champs_proposes += 1
             r.add(A_TRANCHER, "Interfaces", f"Champ « {x.nom} » proposé pour l'écran {e.nom}, absent de la fiche : à confirmer.", e.nom)
         s.elements = elements
-    if any(c.obligatoire is None for e in faits.ecrans for c in e.champs):
-        r.add(A_TRANCHER, "Interfaces", "Le caractère obligatoire des champs n'est pas renseigné dans la fiche de "
-              f"{faits.applicatif} : celui indiqué dans ce document est proposé, à confirmer écran par écran.")
+    inconnus = [(e.nom, c.nom) for e in faits.ecrans for c in e.champs if c.obligatoire is None]
+    if inconnus:
+        detail = "; ".join(f"{n} ({ec})" for ec, n in inconnus[:8]) + (" …" if len(inconnus) > 8 else "")
+        r.add(A_TRANCHER, "Interfaces", f"Caractère obligatoire inconnu, ni dans la fiche de {faits.applicatif} ni dans "
+              f"ses maquettes, pour {len(inconnus)} champ{'s' if len(inconnus) > 1 else ''} : {detail}. "
+              "Noté « À confirmer » dans les tableaux.")
     fiche = {norm(e.nom) for e in faits.ecrans}
     for s in ui:
         if norm(s.nom_ecran) not in fiche:
@@ -265,6 +270,9 @@ def _chiffres(sfd: SFDDocument, faits: Faits, r: Rapport):
         textes += [("Exigences non fonctionnelles", key.capitalize(), t) for t in getattr(enf, key)]
     for uc in sfd.cas_utilisation:
         textes += [("Cas d'utilisation", uc.id, t) for t in uc.flux_alternatifs + uc.flux_erreur + uc.preconditions]
+    exig = {}
+    for x in sfd.exigences:
+        textes.append(("Exigences", x.domaine, x.enonce)); exig[x.enonce] = x
     vus = set()
     for partie, ref, texte in textes:
         for m in _CHIFFRE.finditer(texte or ""):
@@ -282,6 +290,8 @@ def _chiffres(sfd: SFDDocument, faits: Faits, r: Rapport):
             if cle in vus:
                 continue
             vus.add(cle)
+            if partie == "Exigences" and texte in exig:
+                exig[texte].origine = "proposé"   # chiffre absent des sources : l'exigence est une proposition
             r.add(A_TRANCHER, partie, f"Chiffre « {(nombre + ' ' + unite).strip()} » sans source dans les procédures "
                   f"ni dans la fiche : à confirmer.", ref)
 
@@ -319,6 +329,91 @@ def _split_top(s: str) -> List[str]:
     return [x for x in out + [cur] if x.strip()]
 
 
+# ─── Étapes sources des cas d'utilisation ────────────────────────────────────
+
+_REF_ETAPE = re.compile(r"\bP\d+-\d+\b")
+
+
+def _etapes_sources(sfd: SFDDocument, r: Rapport):
+    """La colonne « Étape source » ne porte que des étapes de procédure (« P07-12 ») : une fonction ou une règle
+    citée là n'est pas une source et sort de la colonne."""
+    for uc in sfd.cas_utilisation:
+        for st in uc.flux_nominal:
+            refs = list(dict.fromkeys(_REF_ETAPE.findall(st.source or "")))
+            autre = (st.source or "").strip() and not refs
+            st.source = ", ".join(refs)
+            if autre:
+                r.add(INFO, "Cas d'utilisation", f"{uc.id}, étape {st.numero} : la source citée n'est pas une étape "
+                      "de procédure ; elle est retirée de la colonne « Étape source ».", uc.id)
+
+
+# ─── Ce qui reste proposé ou incomplet ───────────────────────────────────────
+
+def _a_preciser(sfd: SFDDocument, faits: Faits, r: Rapport):
+    """Exigences proposées, formats d'échange à préciser, applicatif échangeant avec celui-ci sans apparaître dans
+    aucun cas d'utilisation : autant de points à trancher en atelier."""
+    for x in sfd.exigences:
+        if x.origine == "proposé":
+            r.add(A_TRANCHER, "Exigences", f"Exigence proposée, absente des sources : « {x.enonce} ». À confirmer.", x.domaine)
+    for x in sfd.interfaces.interfaces_externes:
+        fmt = (x.format_echange or "").strip()
+        if not fmt or re.search(r"(?i)pr[ée]ciser|inconnu|à définir", fmt):
+            r.add(A_TRANCHER, "Interfaces", f"{x.id} avec {x.systeme_tiers or x.nom} : format d'échange à préciser.", x.id)
+    textes = [a.nom for a in sfd.acteurs]
+    for uc in sfd.cas_utilisation:
+        textes += [uc.nom] + list(uc.acteurs_secondaires) + [st.description for st in uc.flux_nominal] \
+                  + list(uc.flux_alternatifs) + list(uc.flux_erreur)
+    noms = {a.id: a.nom for a in sfd.acteurs}
+    textes += [noms.get(i, "") for uc in sfd.cas_utilisation for i in uc.acteurs_secondaires]
+    tout = " ".join(textes)
+    vus = set()
+    for x in sfd.interfaces.interfaces_externes:
+        nom = x.systeme_tiers or x.nom
+        cle = norm(nom)
+        if cle in vus or RE.mentions(tout, nom) or any(cle and cle in norm(t) for t in textes):
+            continue
+        vus.add(cle)
+        r.add(A_TRANCHER, "Cas d'utilisation", f"{nom} échange avec {faits.applicatif} ({x.id}) "
+              "mais n'apparaît dans aucun cas d'utilisation : préciser à quel moment et par qui.", x.id)
+
+
+# ─── Valeurs d'exemple des maquettes face aux règles ─────────────────────────
+
+def _maquettes(sfd: SFDDocument, faits: Faits, r: Rapport):
+    """Une maquette ne doit pas montrer ce qu'une règle de l'écran interdit : 64 300 EUR (701 191,50 MAD) au
+    « Fixing du jour » quand la règle impose un cours négocié au-delà de 100 000 MAD. Deux règles sur le même
+    champ cible et d'effets opposés : la valeur d'exemple doit relever de celle qui s'applique."""
+    procs = RE.procedures_ecrans(sfd, faits)
+    for e in faits.ecrans:
+        valeurs = [(lib, val) for lib, val, _ in RE.champs_maquette(e.html)]
+        if not valeurs:
+            continue
+        regles = RE.regles_ecran(sfd, e.nom, [lib for lib, _ in valeurs] + [c.nom for c in e.champs],
+                                 procs.get(norm(e.nom), set()))
+        # valeur d'exemple qui montre l'effet d'une règle qui ne s'applique pas à ces valeurs : « Fixing du jour »
+        # pour un montant dont la contre-valeur dépasse le seuil du fixing
+        for x in regles:
+            c = x.condition
+            if not (c and c.champ_cible and c.effet):
+                continue
+            ok, note = RE.evaluer(c, valeurs)
+            if ok is not False:
+                continue
+            cible = set(RE.words(c.champ_cible))
+            propres = set(RE.words(c.effet)) - cible - _GENERIQUES
+            for lib, val in valeurs:
+                if not (set(RE.words(lib)) & cible) or RE.designe(c.champ, lib):
+                    continue
+                if set(RE.words(val)) & propres:
+                    montant = next((v for n, v in valeurs if RE.designe(c.champ, n)), "")
+                    r.add(A_TRANCHER, "Interfaces", f"Maquette « {e.nom} » : {lib} « {val} » relève de {x.id} "
+                          f"({c.effet}), qui ne s'applique pas au montant d'exemple {montant}"
+                          f"{' (' + note + ')' if note else ''}. Corriger la valeur d'exemple ou le montant.", e.nom)
+
+
+_GENERIQUES = {"application", "applique", "automatique", "saisie", "obligatoire", "generation", "integration", "manuelle"}
+
+
 # ─── Entrée ──────────────────────────────────────────────────────────────────
 
 def controler(sfd: SFDDocument, faits: Optional[Faits] = None) -> Tuple[SFDDocument, Rapport]:
@@ -326,9 +421,12 @@ def controler(sfd: SFDDocument, faits: Optional[Faits] = None) -> Tuple[SFDDocum
     sfd = copy.deepcopy(sfd)
     r = Rapport()
     _hypotheses(sfd, r)
+    _etapes_sources(sfd, r)
     _references(sfd, r)
     if faits is not None:
         _ecrans(sfd, faits, r)
         _couverture(sfd, faits, r)
         _chiffres(sfd, faits, r)
+        _a_preciser(sfd, faits, r)
+        _maquettes(sfd, faits, r)
     return sfd, r

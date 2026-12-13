@@ -184,6 +184,7 @@ class ElementUI(BaseModel):
     type: str = ""
     description: str = ""
     obligatoire: bool = False
+    obligatoire_inconnu: bool = False   # ni la fiche ni sa maquette ne le disent : « À confirmer »
     options: CoercedStrList = Field(default_factory=list)   # valeurs d'une liste
     origine: str = ""       # « fiche » : repris de la fiche de l'applicatif ; « proposé » : à confirmer en atelier
 

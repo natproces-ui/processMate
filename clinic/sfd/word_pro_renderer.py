@@ -27,7 +27,8 @@ from .sources import Faits
 STATUTS = {"draft": "Brouillon", "validated": "Validé", "archived": "Archivé"}
 PRIORITES = {"haute": "Haute", "moyenne": "Moyenne", "basse": "Basse", "faible": "Basse", "critique": "Critique"}
 TYPES_RG = {"validation": "Validation", "controle": "Contrôle", "contrôle": "Contrôle", "calcul": "Calcul",
-            "autre": "Autre", "workflow": "Enchaînement", "habilitation": "Habilitation"}
+            "autre": "Autre", "workflow": "Enchaînement", "enchainement": "Enchaînement",
+            "enchaînement": "Enchaînement", "habilitation": "Habilitation"}
 ENF = (("performance", "Performance"), ("securite", "Sécurité"), ("disponibilite", "Disponibilité"),
        ("ergonomie", "Ergonomie"), ("maintenabilite", "Maintenabilité"))
 ORIGINES = {"fiche": "Fiche", "proposé": "Proposé"}
@@ -280,12 +281,12 @@ def _ecrire(d, sfd: SFDDocument, faits: Optional[Faits], r: Rapport, scope_label
             P.h2("Règles de gestion")
         if any(x.sources or x.origine for x in sfd.regles_gestion):
             d.table(["Réf.", "Règle", "Nature", "Fonctions", "Source"],
-                    [[x.id, x.description, TYPES_RG.get((x.type or "").lower(), x.type), _join(x.fonctions_concernees),
+                    [[x.id, x.description, TYPES_RG.get((x.type or "").lower(), (x.type or "").capitalize()), _join(x.fonctions_concernees),
                       "Proposée" if x.origine == "proposé" else _join(x.sources)] for x in sfd.regles_gestion],
                     [1.9, 7.8, 2.2, 2.2, 2.9])
         else:
             d.table(["Réf.", "Règle", "Nature", "Fonctions"],
-                    [[x.id, x.description, TYPES_RG.get((x.type or "").lower(), x.type), _join(x.fonctions_concernees)] for x in sfd.regles_gestion],
+                    [[x.id, x.description, TYPES_RG.get((x.type or "").lower(), (x.type or "").capitalize()), _join(x.fonctions_concernees)] for x in sfd.regles_gestion],
                     [1.9, 10.1, 2.2, 2.8])
 
     # Données
@@ -332,7 +333,8 @@ def _ecrire(d, sfd: SFDDocument, faits: Optional[Faits], r: Rapport, scope_label
                     rows = []
                     for e in s.elements:
                         desc = e.description + (("\n" if e.description else "") + "Valeurs : " + ", ".join(e.options) if e.options else "")
-                        row = [e.nom, e.type, desc, "Oui" if e.obligatoire else "Non"]
+                        row = [e.nom, e.type, desc, "À confirmer" if getattr(e, "obligatoire_inconnu", False)
+                               else "Oui" if e.obligatoire else "Non"]
                         rows.append(row + ([ORIGINES.get(e.origine, e.origine)] if with_origin else []))
                     d.table(head, rows, [3.8, 2.2, 6.3, 2.5, 2.2] if with_origin else [4, 2.2, 8.3, 2.5], bold_first=True)
         if ext:

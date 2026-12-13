@@ -154,7 +154,7 @@ def test_obligatoire_non_renseigne_dans_la_fiche():
     sfd, r = controler(_sfd_ti(), faits_applicatif(detail, [PROC]))
     # aucune case cochée dans la fiche : l'information manque, la rédaction propose, un seul point le dit
     assert sfd.interfaces.interfaces_ui[0].elements[0].obligatoire is False
-    assert sum("caractère obligatoire" in p.texte for p in r.points) == 1
+    assert sum("Caractère obligatoire inconnu" in p.texte for p in r.points) == 1
 
 
 def test_apercu_et_word_identiques():
