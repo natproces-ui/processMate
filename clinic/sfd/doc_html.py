@@ -72,7 +72,7 @@ def _lines(s) -> str:
 class HtmlDoc:
     """Même interface que ProDoc pour ce que les spécifications utilisent ; .bytes() renvoie la page HTML."""
 
-    def __init__(self, title: str, subtitle: str = "", header_label: str = "", part_breaks: bool = True, grille: bool = False):
+    def __init__(self, title: str, subtitle: str = "", header_label: str = "", part_breaks: bool = True, grille: bool = True):
         self.title, self.subtitle = title, subtitle
         self.g = " g" if grille else ""
         self.parts: List[str] = []

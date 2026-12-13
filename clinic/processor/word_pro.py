@@ -145,7 +145,7 @@ def _keep_next(paragraph):
 class ProDoc:
     """Un livrable Word : ProDoc(titre, sous_titre).cover(...) puis sections, tableaux, figures ; .bytes()."""
 
-    def __init__(self, title: str, subtitle: str = "", header_label: str = "", part_breaks: bool = True, grille: bool = False):
+    def __init__(self, title: str, subtitle: str = "", header_label: str = "", part_breaks: bool = True, grille: bool = True):
         self.title, self.subtitle = title, subtitle
         self.grille = grille     # tableaux en grille complète, en-tête sur fond gris (spécifications)
         self.doc = Document()
