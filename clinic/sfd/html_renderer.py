@@ -319,6 +319,19 @@ tr:nth-child(even) td {{ background: {h['table_alt']}; }}
     white-space: pre-wrap;
     margin: 0;
 }}
+/* Téléphone : la feuille A4 devient une page à la largeur de l'écran */
+@media (max-width: 640px) {{
+    body {{ background: white; font-size: 10.5pt; }}
+    .page {{ margin: 0; padding: 18px 14px; min-height: 0; box-shadow: none; max-width: none; }}
+    .cover {{ padding: 24px 0 16px 0; }}
+    .cover-title {{ font-size: 19pt; }}
+    .cover-meta {{ min-width: 0; width: 100%; }}
+    .toc {{ padding: 14px 12px; }}
+    table {{ display: block; overflow-x: auto; font-size: 9pt; }}
+    th, td {{ padding: 4px 6px; }}
+    .meta-table td:first-child {{ width: auto; }}
+    .mermaid-block {{ padding: 8px; }}
+}}
 """
 
 

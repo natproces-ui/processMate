@@ -135,9 +135,15 @@ export const specificationsApi = {
     return fetchJSON<{ success: boolean; specification: Specification }>(`${API}/${id}`);
   },
 
-  /** URL du preview HTML (à utiliser dans un <iframe> ou window.open) */
-  previewUrl(id: string) {
-    return `${BASE}${API}/${id}/preview`;
+  /** HTML de l'aperçu. Lu par fetch (qui porte le jeton de session) : une <iframe src> ou un
+   *  lien direct vers le backend partiraient sans jeton et seraient refusés (« Connexion requise »). */
+  async previewHtml(id: string): Promise<string> {
+    const res = await fetch(`${BASE}${API}/${id}/preview`);
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ detail: res.statusText }));
+      throw new Error((err as any).detail ?? `Erreur ${res.status}`);
+    }
+    return res.text();
   },
 
   /** Exporter en Word — ouvre le téléchargement */

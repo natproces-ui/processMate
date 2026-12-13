@@ -110,6 +110,8 @@ function SFDPreviewModal({ summary, onClose, onDeleted }: SFDPreviewModalProps) 
   const [chatHistory, setChatHistory] = useState<ChatMessage[]>([]);
   const [panel, setPanel]             = useState<'preview' | 'chat'>('preview');
   const [exporting, setExporting]     = useState(false);
+  const [html, setHtml]               = useState('');
+  const [htmlError, setHtmlError]     = useState('');
 
   useEffect(() => {
     setLoading(true);
@@ -156,49 +158,68 @@ function SFDPreviewModal({ summary, onClose, onDeleted }: SFDPreviewModalProps) 
     }
   };
 
-  const previewUrl = spec ? specificationsApi.previewUrl(spec.id) : '';
+  // Aperçu lu avec le jeton de session, puis affiché en srcDoc (une iframe src partirait sans jeton)
+  const specId = spec?.id;
+  useEffect(() => {
+    if (!specId) return;
+    let alive = true;
+    setHtmlError('');
+    specificationsApi.previewHtml(specId)
+      .then(h => { if (alive) setHtml(h); })
+      .catch((e: Error) => { if (alive) setHtmlError(e.message); });
+    return () => { alive = false; };
+  }, [specId, previewKey]);
+
+  const openFullScreen = () => {
+    if (!html) return;
+    const url = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
+    window.open(url, '_blank', 'noopener');
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  };
 
   return (
     /* backdrop */
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm sm:p-4"
       onClick={onClose}
     >
-      {/* panel — stop propagation so clicks inside don't close */}
+      {/* panel — stop propagation so clicks inside don't close ; plein écran sur téléphone */}
       <div
-        className="relative bg-white rounded-2xl shadow-2xl flex flex-col overflow-hidden w-[90vw] h-[90vh] max-w-[1400px]"
+        className="relative bg-white sm:rounded-2xl shadow-2xl flex flex-col overflow-hidden w-full h-full sm:w-[90vw] sm:h-[90vh] max-w-[1400px]"
         onClick={e => e.stopPropagation()}
       >
-        {/* ── header ── */}
-        <div className="flex items-center justify-between px-5 py-3 border-b border-gray-100 shrink-0">
-          <div className="flex items-center gap-3 min-w-0">
+        {/* ── header : titre puis actions, sur deux lignes en dessous de md ── */}
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-3 sm:px-5 py-2.5 sm:py-3 border-b border-gray-100 shrink-0">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1 basis-full md:basis-0">
             <StatusBadge status={summary.status} />
             <ScopeBadge scope={summary.scope_type} />
             <span className="font-semibold text-gray-800 truncate text-sm">{summary.title}</span>
-            <span className="text-xs text-gray-400 shrink-0 hidden sm:block">{summary.scope_name}</span>
+            <span className="text-xs text-gray-400 shrink-0 hidden lg:block">{summary.scope_name}</span>
           </div>
-          <div className="flex items-center gap-2 shrink-0 ml-3">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 w-full md:w-auto">
             {/* panel toggle */}
             <div className="flex rounded-lg border border-gray-200 overflow-hidden text-xs">
               <button
                 type="button"
                 onClick={() => setPanel('preview')}
+                title="Aperçu"
                 className={`flex items-center gap-1.5 px-3 py-1.5 font-medium transition-colors ${
                   panel === 'preview' ? 'bg-amber-50 text-amber-700' : 'text-gray-500 hover:text-gray-700'
                 }`}
               >
                 <Eye className="w-3.5 h-3.5" />
-                Aperçu
+                <span className="hidden sm:inline">Aperçu</span>
               </button>
               <button
                 type="button"
                 onClick={() => setPanel('chat')}
+                title="Chat"
                 className={`flex items-center gap-1.5 px-3 py-1.5 font-medium border-l border-gray-200 transition-colors ${
                   panel === 'chat' ? 'bg-amber-50 text-amber-700' : 'text-gray-500 hover:text-gray-700'
                 }`}
               >
                 <MessageSquare className="w-3.5 h-3.5" />
-                Chat
+                <span className="hidden sm:inline">Chat</span>
                 {chatHistory.length > 0 && (
                   <span className="bg-amber-500 text-white text-[10px] rounded-full w-4 h-4 flex items-center justify-center">
                     {Math.floor(chatHistory.length / 2)}
@@ -216,7 +237,7 @@ function SFDPreviewModal({ summary, onClose, onDeleted }: SFDPreviewModalProps) 
               className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-blue-50 text-blue-700 rounded-lg hover:bg-blue-100 disabled:opacity-50 transition-colors"
             >
               {exporting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
-              .docx
+              <span className="hidden sm:inline">.docx</span><span className="sm:hidden">Word</span>
             </button>
             <button
               type="button"
@@ -237,15 +258,16 @@ function SFDPreviewModal({ summary, onClose, onDeleted }: SFDPreviewModalProps) 
 
             {/* full-screen */}
             {spec && (
-              <a
-                href={previewUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-gray-50 text-gray-600 rounded-lg hover:bg-gray-100 transition-colors"
+              <button
+                type="button"
+                onClick={openFullScreen}
+                disabled={!html}
+                title="Ouvrir l'aperçu dans un nouvel onglet"
+                className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-gray-50 text-gray-600 rounded-lg hover:bg-gray-100 disabled:opacity-50 transition-colors"
               >
                 <Eye className="w-3.5 h-3.5" />
                 Plein écran
-              </a>
+              </button>
             )}
 
             {/* close */}
@@ -253,7 +275,7 @@ function SFDPreviewModal({ summary, onClose, onDeleted }: SFDPreviewModalProps) 
               type="button"
               onClick={onClose}
               title="Fermer"
-              className="p-1.5 rounded-lg hover:bg-gray-100 text-gray-400 hover:text-gray-700 transition-colors"
+              className="ml-auto md:ml-0 p-1.5 rounded-lg hover:bg-gray-100 text-gray-400 hover:text-gray-700 transition-colors"
             >
               <X className="w-4 h-4" />
             </button>
@@ -272,12 +294,23 @@ function SFDPreviewModal({ summary, onClose, onDeleted }: SFDPreviewModalProps) 
               <p className="text-sm">Impossible de charger la spécification</p>
             </div>
           ) : panel === 'preview' ? (
-            <iframe
-              key={previewKey}
-              src={previewUrl}
-              className="w-full h-full border-0"
-              title={spec.title}
-            />
+            htmlError ? (
+              <div className="flex flex-col items-center justify-center h-full text-red-400 gap-2 px-6 text-center">
+                <AlertCircle className="w-8 h-8" />
+                <p className="text-sm">Aperçu indisponible : {htmlError}</p>
+              </div>
+            ) : !html ? (
+              <div className="flex items-center justify-center h-full">
+                <Loader2 className="w-6 h-6 animate-spin text-amber-400" />
+              </div>
+            ) : (
+              <iframe
+                srcDoc={html}
+                sandbox="allow-scripts allow-popups"
+                className="w-full h-full border-0"
+                title={spec.title}
+              />
+            )
           ) : (
             /* chat */
             <div className="flex flex-col h-full max-w-2xl mx-auto">
@@ -464,11 +497,11 @@ function GenerateTab({ onGenerated }: { onGenerated: (spec: SpecificationSummary
         </span>
       </div>
 
-      {/* Two-column body */}
-      <div className="flex-1 overflow-hidden flex">
+      {/* Deux colonnes ; empilées et défilant d'un seul tenant sur téléphone */}
+      <div className="flex-1 overflow-y-auto md:overflow-hidden flex flex-col md:flex-row">
 
         {/* ── Colonne gauche : sélecteur taxonomique ── */}
-        <div className="flex-1 min-w-0 border-r border-gray-100 p-3 overflow-y-auto">
+        <div className="md:flex-1 min-w-0 border-b md:border-b-0 md:border-r border-gray-100 p-3 md:overflow-y-auto">
           <div role="tablist" aria-label="Périmètre de la spécification" className="mb-3 inline-flex rounded-lg border border-gray-200 p-0.5 text-xs">
             {([['procedures', 'Par procédures'], ['applicatif', 'Par applicatif']] as const).map(([k, label]) => (
               <button key={k} type="button" role="tab" aria-selected={mode === k} onClick={() => setMode(k)}
@@ -492,7 +525,7 @@ function GenerateTab({ onGenerated }: { onGenerated: (spec: SpecificationSummary
               <input value={toolQuery} onChange={e => setToolQuery(e.target.value)} placeholder="Chercher un applicatif"
                 aria-label="Chercher un applicatif"
                 className="mb-2 w-full rounded-lg border border-gray-200 px-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-[#0B6E80]/30" />
-              <ul aria-label="Applicatifs" className="space-y-0.5 overflow-y-auto" style={{ maxHeight: 'calc(100vh - 340px)' }}>
+              <ul aria-label="Applicatifs" className="space-y-0.5 overflow-y-auto max-h-72 md:max-h-[calc(100vh-340px)]">
                 {tools.filter(t => t.name.toLowerCase().includes(toolQuery.trim().toLowerCase())).map(t => (
                   <li key={t.id}>
                     <button type="button" onClick={() => setToolId(t.id)} aria-pressed={toolId === t.id}
@@ -507,7 +540,7 @@ function GenerateTab({ onGenerated }: { onGenerated: (spec: SpecificationSummary
         </div>
 
         {/* ── Colonne droite : options ── */}
-        <div className="w-72 shrink-0 flex flex-col p-4 gap-3 overflow-y-auto">
+        <div className="w-full md:w-72 shrink-0 flex flex-col p-4 gap-3 md:overflow-y-auto">
 
           {/* Scope détecté */}
           <div className={`rounded-lg px-3 py-2.5 border transition-all ${
