@@ -500,12 +500,12 @@ async def prototype_specification(spec_id: str):
     if not res.data:
         raise HTTPException(404, "Spécification introuvable")
     row = res.data[0]
-    sfd, _, _ = _prepare(row)   # écrans et champs de la fiche : vrais types, valeurs des listes
+    sfd, faits, _ = _prepare(row)   # écrans et champs de la fiche : vrais types, valeurs des listes, maquettes
     label = _scope_label(row)
     fname = f"Prototype {(row.get('title') or 'specification').replace('/', '-')[:70]}"
     ascii_name = fname.encode("ascii", "ignore").decode().strip() or "prototype"
     return Response(
-        content    = render_prototype(sfd, label).encode("utf-8"),
+        content    = render_prototype(sfd, label, faits).encode("utf-8"),
         media_type = "text/html; charset=utf-8",
         headers    = {"Content-Disposition": f"attachment; filename=\"{ascii_name}.html\"; filename*=UTF-8''{quote(fname)}.html"},
     )

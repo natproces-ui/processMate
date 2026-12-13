@@ -162,3 +162,24 @@ def test_variante_redigee():
     assert (_variante("Le montant est supérieur ou égal à 100 000 MAD (RG003).", ["L'opérateur négocie le cours", "Le gestionnaire le saisit."])
             == "Si le montant est supérieur ou égal à 100 000 MAD (RG003) : L'opérateur négocie le cours. Le gestionnaire le saisit.")
     assert _variante("si BOI absent", ["Escalade"]) == "Si BOI absent : Escalade."
+
+
+def test_prototype_sur_maquette_de_la_fiche(monkeypatch):
+    from sfd.prototype_renderer import build_model, render_prototype
+    sfd, faits, _, _ = _rediger(monkeypatch)
+    faits.ecrans[0].html = '<div class="f"><label class="r">Type de message</label><div class="in">MT103</div></div>'
+    faits.design_css = ":root{--a:#123}\nhtml,body{background:#eee}\nbody{width:1100px}\n.in{border:1px solid}"
+    sfd2, _ = controler(sfd, faits)
+    m = build_model(sfd2, faits)
+    ecran = next(s for s in m["ecrans"] if s["nom"] == "Messages reçus")
+    assert ecran["maquette"].startswith('<div class="f">') and m["largeur"] == 1100
+    assert ":host{--a:#123}" in m["css"] and "html" not in m["css"] and "body" not in m["css"]
+    # la règle à condition est animée sur l'écran dont la maquette montre le champ ; l'autre reste affichée sans condition
+    sfd2.regles_gestion[0].condition.champ = "Type de message"
+    sfd2.regles_gestion[0].condition.operateur = "renseigné"
+    regles = {r["id"]: r for r in build_model(sfd2, faits)["ecrans"][0]["regles"]}
+    assert regles["RG001"]["cond"]["operateur"] == "renseigné"
+    assert all(r["cond"] is None for r in build_model(sfd2, faits)["regles"] if r["id"] == "RG002")
+    page = render_prototype(sfd2, "Applicatif SWIFT", faits)
+    assert "Mode atelier" in page and "Télécharger les remarques" in page and "attachShadow" in page
+    assert "maquette" not in build_model(sfd2)["ecrans"][0] or build_model(sfd2)["ecrans"][0]["maquette"] == ""
