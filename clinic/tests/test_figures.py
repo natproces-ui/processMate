@@ -79,9 +79,12 @@ def test_deroule_et_place_dans_les_procedures():
 def test_ecrans_parcourus_et_cas_utilisation():
     f = faits_applicatif(DETAIL, [PROC])
     sfd = _sfd()
-    pg = F.ecrans_parcourus(sfd.cas_utilisation[0], f, lambda nom: b"\x89PNG")
+    uc0 = sfd.cas_utilisation[0]
+    premier = uc0.flux_nominal[0].ecran
+    pg = F.ecrans_parcourus(uc0, f, lambda nom: b"\x89PNG" if nom == premier else None)
     assert "Étapes 1 et 2" in pg.html and "Écran proposé" in pg.html and "data:image/png;base64" in pg.html
     assert F.ecrans_parcourus(sfd.cas_utilisation[1], f, lambda nom: None) is None   # un seul écran
+    assert F.ecrans_parcourus(uc0, f, lambda nom: None) is None   # aucun visuel : pas de cases vides
     uc = F.cas_utilisation(sfd, "TI+").html
     assert "avec Nova" in uc and "UC001" in uc
     assert "Fonction proposée" in F.carte_fonctionnelle(sfd).html

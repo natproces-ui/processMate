@@ -422,7 +422,8 @@ def maquette(html_ecran: str, design_css: str) -> Optional[Page]:
 
 
 def ecrans_parcourus(uc, faits, vignette: Callable[[str], Optional[bytes]]) -> Optional[Page]:
-    """Écrans du déroulé nominal, dans l'ordre, avec la vignette de leur maquette quand la fiche en a une."""
+    """Écrans du déroulé nominal, dans l'ordre, avec la vignette de leur maquette (fiche) ou de leur esquisse.
+    Aucun écran à montrer : pas de figure, plutôt qu'une suite de cases vides."""
     import base64
     ordre: List[list] = []
     for st in uc.flux_nominal:
@@ -432,10 +433,11 @@ def ecrans_parcourus(uc, faits, vignette: Callable[[str], Optional[bytes]]) -> O
             ordre[-1][1].append(st.numero)
     if len(ordre) < 2:
         return None     # un seul écran : sa maquette figure déjà en partie Interfaces
-    cartes, wl = [], []
+    cartes, wl, vus = [], [], []
     for i, (nom, nums) in enumerate(ordre):
         ec = faits.ecran(nom) if faits is not None else None
-        img = vignette(nom) if ec is not None and ec.html else None
+        img = vignette(nom)
+        vus.append(bool(img))
         if img:
             mime = "image/jpeg" if img[:2] == b"\xff\xd8" else "image/png"
             vis = f'<div class="th"><img src="data:{mime};base64,{base64.b64encode(img).decode()}"></div>'
@@ -447,6 +449,8 @@ def ecrans_parcourus(uc, faits, vignette: Callable[[str], Optional[bytes]]) -> O
         cartes.append(f'<div class="sc" id="c{i}">{vis}<div class="sn">{e(nom)}</div><div class="muted se">{etapes}</div></div>')
         if i:
             wl.append(dict(a=f"c{i - 1}", sa="r", b=f"c{i}", sb="l", end=1, color=PETROLE, width=1.6))
+    if not any(vus):
+        return None
     par_ligne = min(len(ordre), 3)
     css = f"""
 .flow{{display:grid;grid-template-columns:repeat({par_ligne},320px);column-gap:54px;row-gap:30px;align-items:start}}

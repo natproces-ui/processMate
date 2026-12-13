@@ -74,17 +74,21 @@ def dessiner(sfd: SFDDocument, faits: Optional[Faits]) -> Dict[str, Any]:
         out["participation"] = [s.png(p) for p in F.participation(faits)] if faits is not None else []
         vues: Dict[str, Optional[bytes]] = {}
 
+        ecrans = {norm(u.nom_ecran): u for u in sfd.interfaces.interfaces_ui}
+
         def vignette(nom: str) -> Optional[bytes]:
-            ec = faits.ecran(nom) if faits is not None else None
-            if ec is None or not ec.html:
-                return None
+            """Maquette de la fiche ; à défaut, esquisse d'après les éléments de l'écran dans la spécification."""
             if norm(nom) not in vues:
-                vues[norm(nom)] = s.png(F.maquette(ec.html, faits.design_css))
+                ec = faits.ecran(nom) if faits is not None else None
+                img = s.png(F.maquette(ec.html, faits.design_css)) if ec is not None and ec.html else None
+                vues[norm(nom)] = img or (s.png(F.ecran_esquisse(ecrans[norm(nom)])) if norm(nom) in ecrans else None)
             return vues[norm(nom)]
 
         for ui in sfd.interfaces.interfaces_ui:
-            out["maquettes"][ui.id] = vignette(ui.nom_ecran)
-            if not out["maquettes"][ui.id]:
+            ec = faits.ecran(ui.nom_ecran) if faits is not None else None
+            if ec is not None and ec.html:
+                out["maquettes"][ui.id] = s.png(F.maquette(ec.html, faits.design_css))
+            if not out["maquettes"].get(ui.id):
                 out["esquisses"][ui.id] = s.png(F.ecran_esquisse(ui))
         for uc in sfd.cas_utilisation:
             out["parcours"][uc.id] = s.png(F.ecrans_parcourus(uc, faits, vignette))
