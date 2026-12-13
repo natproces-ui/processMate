@@ -280,11 +280,24 @@ function check(f){
 
 // ── Maquette de la fiche : l'écran tel que l'applicatif l'affiche, saisissable ──
 function maquette(i){ return `<div class="mq-cadre"><div class="mq" data-i="${i}"></div></div><p class="muted small">Maquette de la fiche de l'applicatif, valeurs d'exemple. Cliquez une valeur pour la modifier.</p>`; }
+// maquette de la fiche lue sans rien exécuter (comme l'iframe sans script de l'application) : scripts, cadres et
+// attributs d'événement retirés, liens javascript: neutralisés
+function inerte(html){
+  const doc = new DOMParser().parseFromString(`<body>${html}</body>`, 'text/html');
+  doc.querySelectorAll('script,iframe,frame,object,embed,link,meta,base').forEach(n => n.remove());
+  doc.body.querySelectorAll('*').forEach(el => [...el.attributes].forEach(a => {
+    if (/^on/i.test(a.name) || /^\s*(javascript|data|vbscript):/i.test(a.value) && /^(href|src|action|formaction|xlink:href)$/i.test(a.name)) el.removeAttribute(a.name);
+  }));
+  return [...doc.body.childNodes].map(n => document.importNode(n, true));
+}
 function monter(){
   document.querySelectorAll('.mq').forEach(h => {
     if (h.shadowRoot) return;
     const i = +h.dataset.i, sh = h.attachShadow({mode: 'open'});
-    sh.innerHTML = `<style>${M.css}\n.pm-effet{margin-top:4px;padding:3px 6px;border-left:3px solid #0B6E80;background:#fff;color:#0B6E80;font-size:12px}[contenteditable]:focus{outline:2px solid #0B6E80;outline-offset:-1px}</style>` + M.ecrans[i].maquette;
+    sh.innerHTML = `<style>${M.css}\n.pm-effet{margin-top:4px;padding:3px 6px;border-left:3px solid #0B6E80;background:#fff;color:#0B6E80;font-size:12px}[contenteditable]:focus{outline:2px solid #0B6E80;outline-offset:-1px}</style>`;
+    sh.append(...inerte(M.ecrans[i].maquette));
+    sh.addEventListener('click', e => { if (e.target.closest && e.target.closest('a[href]')) e.preventDefault(); });
+    sh.addEventListener('submit', e => e.preventDefault());
     const champs = () => [...sh.querySelectorAll('label')].map(l => [l, l.parentElement && l.parentElement.querySelector('.in,input,select,textarea')]).filter(x => x[1]);
     champs().forEach(([, c]) => { if (!c.classList.contains('ro') && !/^(INPUT|SELECT|TEXTAREA)$/.test(c.tagName)) c.contentEditable = 'true'; });
     const val = c => /^(INPUT|SELECT|TEXTAREA)$/.test(c.tagName) ? c.value : c.textContent;

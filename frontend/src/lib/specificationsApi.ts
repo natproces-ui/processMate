@@ -104,6 +104,26 @@ export interface ChatResponse {
   sfd_json: Record<string, unknown>;
 }
 
+export type Livrable = 'recette' | 'adequation' | 'jira';
+
+export interface Fraicheur {
+  a_jour: boolean;
+  changements: string[];
+  depuis?: string;
+}
+
+export interface Rattachement {
+  workflow_id: string;
+  procedure: string;
+  ref: string;
+  code: string;
+  etape_id: string;
+  etape: string;
+  ecran_id: string;
+  ecran: string;
+  cas: string;
+}
+
 export interface GenerationJob {
   id: string;
   etat: 'en_cours' | 'termine' | 'echec';
@@ -216,6 +236,35 @@ export const specificationsApi = {
     a.download = `Prototype ${title.replace(/[\\/:*?"<>|]/g, '-').slice(0, 70)}.html`;
     a.click();
     URL.revokeObjectURL(url);
+  },
+
+  /** Livrables tirés de la spécification : cahier de recette, matrice d'adéquation (Excel), backlog Jira (CSV) */
+  async livrable(id: string, kind: Livrable) {
+    const res = await fetch(`${BASE}${API}/${id}/livrables/${kind}`);
+    if (!res.ok) throw new Error(`Téléchargement impossible (${res.status})`);
+    const cd = res.headers.get('Content-Disposition') ?? '';
+    const m = cd.match(/filename\*=UTF-8''([^;]+)/);
+    const name = m ? decodeURIComponent(m[1]) : `${kind}`;
+    const url = URL.createObjectURL(await res.blob());
+    const a = document.createElement('a');
+    a.href = url; a.download = name; a.click();
+    URL.revokeObjectURL(url);
+  },
+
+  /** Ce qui a changé dans la fiche et les procédures depuis la génération (spécification d'applicatif) */
+  fraicheur(id: string) {
+    return fetchJSON<{ success: boolean; fraicheur: Fraicheur | null }>(`${API}/${id}/fraicheur`);
+  },
+
+  /** Liens étape ↔ écran établis par la spécification et absents des procédures */
+  rattachements(id: string) {
+    return fetchJSON<{ success: boolean; liens: Rattachement[] }>(`${API}/${id}/rattachements`);
+  },
+
+  rattacher(id: string, liens: Pick<Rattachement, 'workflow_id' | 'etape_id' | 'ecran_id'>[]) {
+    return fetchJSON<{ success: boolean; enregistres: number; procedures_refusees: string[] }>(`${API}/${id}/rattachements`, {
+      method: 'POST', body: JSON.stringify({ liens }),
+    });
   },
 
   /** Chat de raffinement */

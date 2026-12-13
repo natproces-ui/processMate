@@ -5,8 +5,9 @@ import {
   BookOpen, Clock, Download, Eye,
   Loader2, MessageSquare, RefreshCw, Search, Sparkles,
   Trash2, X, AlertCircle, Send,
-  Link, Paperclip, Plus, ListChecks,
+  Link, Paperclip, Plus, ListChecks, ChevronDown,
 } from 'lucide-react';
+import { useSearchParams } from 'next/navigation';
 import {
   specificationsApi,
   type GenerateRequest,
@@ -17,6 +18,9 @@ import {
   type ChatMessage,
   type SFDTheme,
   type Controle,
+  type Fraicheur,
+  type Livrable,
+  type Rattachement,
 } from '@/lib/specificationsApi';
 import { taxonomyApi, type TaxonomyFlat } from '@/lib/taxonomyApi';
 import { useProceduresStore } from '@/store/proceduresStore';
@@ -100,9 +104,10 @@ interface SFDPreviewModalProps {
   summary: SpecificationSummary;
   onClose: () => void;
   onDeleted?: () => void;
+  onRegenerate?: (summary: SpecificationSummary) => void;
 }
 
-function SFDPreviewModal({ summary, onClose, onDeleted }: SFDPreviewModalProps) {
+function SFDPreviewModal({ summary, onClose, onDeleted, onRegenerate }: SFDPreviewModalProps) {
   const [spec, setSpec]               = useState<Specification | null>(null);
   const [loading, setLoading]         = useState(true);
   const [previewKey, setPreviewKey]   = useState(0);
@@ -114,6 +119,14 @@ function SFDPreviewModal({ summary, onClose, onDeleted }: SFDPreviewModalProps) 
   const [exporting, setExporting]     = useState(false);
   const [html, setHtml]               = useState('');
   const [htmlError, setHtmlError]     = useState('');
+  const [fraicheur, setFraicheur]     = useState<Fraicheur | null>(null);
+
+  useEffect(() => {
+    if (summary.scope_type !== 'applicatif') return;
+    let alive = true;
+    specificationsApi.fraicheur(summary.id).then(r => { if (alive) setFraicheur(r.fraicheur); }).catch(() => {});
+    return () => { alive = false; };
+  }, [summary.id, summary.scope_type]);
 
   useEffect(() => {
     setLoading(true);
@@ -132,14 +145,6 @@ function SFDPreviewModal({ summary, onClose, onDeleted }: SFDPreviewModalProps) 
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
   }, [onClose]);
-
-  const handleExport = async () => {
-    if (!spec) return;
-    setExporting(true);
-    try { await specificationsApi.exportDocx(spec.id, spec.title); }
-    catch (e: any) { alert(e.message); }
-    finally { setExporting(false); }
-  };
 
   const handleChat = async () => {
     if (!spec || !chatInput.trim()) return;
@@ -248,33 +253,7 @@ function SFDPreviewModal({ summary, onClose, onDeleted }: SFDPreviewModalProps) 
               </button>
             </div>
 
-            {/* export */}
-            <button
-              type="button"
-              onClick={handleExport}
-              disabled={exporting || !spec}
-              title="Exporter en Word"
-              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-blue-50 text-blue-700 rounded-lg hover:bg-blue-100 disabled:opacity-50 transition-colors"
-            >
-              {exporting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
-              <span className="hidden sm:inline">.docx</span><span className="sm:hidden">Word</span>
-            </button>
-            <button
-              type="button"
-              onClick={async () => {
-                if (!spec) return;
-                setExporting(true);
-                try { await specificationsApi.exportPrototype(spec.id, spec.title); }
-                catch (e: any) { alert(e.message); }
-                finally { setExporting(false); }
-              }}
-              disabled={exporting || !spec}
-              title="Prototype d'écrans cliquable pour l'atelier (fichier HTML, s'ouvre dans un navigateur)"
-              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-[#0B6E80] text-[#0B6E80] rounded-lg hover:bg-[#0B6E80]/5 disabled:opacity-50 transition-colors"
-            >
-              <Download className="w-3.5 h-3.5" />
-              Prototype
-            </button>
+            <LivrablesMenu spec={spec} busy={exporting} setBusy={setExporting} />
 
             {/* full-screen */}
             {spec && (
@@ -302,6 +281,10 @@ function SFDPreviewModal({ summary, onClose, onDeleted }: SFDPreviewModalProps) 
           </div>
         </div>
 
+        {fraicheur && !fraicheur.a_jour && (
+          <FraicheurBandeau fraicheur={fraicheur} onRegenerate={onRegenerate && spec ? () => onRegenerate(summary) : undefined} />
+        )}
+
         {/* ── body ── */}
         <div className="flex-1 overflow-hidden">
           {loading ? (
@@ -314,7 +297,7 @@ function SFDPreviewModal({ summary, onClose, onDeleted }: SFDPreviewModalProps) 
               <p className="text-sm">Impossible de charger la spécification</p>
             </div>
           ) : panel === 'controle' ? (
-            <ControlePanel controle={controle} />
+            <ControlePanel controle={controle} specId={spec.id} onLinked={() => setPreviewKey(k => k + 1)} />
           ) : panel === 'preview' ? (
             htmlError ? (
               <div className="flex flex-col items-center justify-center h-full text-red-400 gap-2 px-6 text-center">
@@ -392,7 +375,142 @@ function SFDPreviewModal({ summary, onClose, onDeleted }: SFDPreviewModalProps) 
 
 // ─── CONTRÔLE ────────────────────────────────────────────────────────────────
 
-function ControlePanel({ controle }: { controle: Controle | null }) {
+const LIVRABLES: { k: 'docx' | 'prototype' | Livrable; titre: string; aide: string }[] = [
+  { k: 'docx', titre: 'Spécification (Word)', aide: 'Le document complet, à la charte' },
+  { k: 'prototype', titre: "Prototype d'écrans (HTML)", aide: "Maquettes saisissables, règles, mode atelier" },
+  { k: 'recette', titre: 'Cahier de recette (Excel)', aide: 'Cas de test des déroulés, variantes et règles' },
+  { k: 'adequation', titre: "Matrice d'adéquation (Excel)", aide: 'À remplir face au progiciel cible' },
+  { k: 'jira', titre: 'Backlog Jira (CSV)', aide: 'Un epic par module, une story par fonction' },
+];
+
+function LivrablesMenu({ spec, busy, setBusy }: { spec: Specification | null; busy: boolean; setBusy: (b: boolean) => void }) {
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    const close = () => setOpen(false);
+    window.addEventListener('click', close);
+    return () => window.removeEventListener('click', close);
+  }, [open]);
+  const go = async (k: (typeof LIVRABLES)[number]['k']) => {
+    if (!spec) return;
+    setOpen(false); setBusy(true);
+    try {
+      if (k === 'docx') await specificationsApi.exportDocx(spec.id, spec.title);
+      else if (k === 'prototype') await specificationsApi.exportPrototype(spec.id, spec.title);
+      else await specificationsApi.livrable(spec.id, k);
+    } catch (e: any) { alert(e.message); }
+    finally { setBusy(false); }
+  };
+  return (
+    <div className="relative">
+      <button type="button" onClick={e => { e.stopPropagation(); setOpen(o => !o); }} disabled={busy || !spec}
+        aria-haspopup="menu" aria-expanded={open} title="Télécharger un livrable"
+        className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-[#0B6E80] text-[#0B6E80] rounded-lg hover:bg-[#0B6E80]/5 disabled:opacity-50 transition-colors">
+        {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
+        Télécharger <ChevronDown className="w-3 h-3" />
+      </button>
+      {open && (
+        <div role="menu" onClick={e => e.stopPropagation()}
+          className="absolute right-0 mt-1 w-72 z-20 bg-white border border-gray-200 rounded-lg shadow-lg py-1">
+          {LIVRABLES.map(l => (
+            <button key={l.k} type="button" role="menuitem" onClick={() => go(l.k)}
+              className="w-full text-left px-3 py-2 hover:bg-gray-50">
+              <span className="block text-sm text-gray-900">{l.titre}</span>
+              <span className="block text-xs text-gray-600">{l.aide}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function FraicheurBandeau({ fraicheur, onRegenerate }: { fraicheur: Fraicheur; onRegenerate?: () => void }) {
+  const [tout, setTout] = useState(false);
+  const liste = tout ? fraicheur.changements : fraicheur.changements.slice(0, 3);
+  return (
+    <div role="status" className="shrink-0 px-3 sm:px-5 py-2.5 border-b border-[#0B6E80]/30 border-l-4 border-l-[#0B6E80] flex flex-wrap items-start gap-x-4 gap-y-2">
+      <div className="flex-1 min-w-0 text-xs text-gray-800">
+        <p className="font-semibold text-[#0B6E80]">À mettre à jour{fraicheur.depuis ? ` : la fiche ou les procédures ont changé depuis la génération du ${fraicheur.depuis}` : ''}</p>
+        <ul className="mt-1 space-y-0.5">{liste.map((c, i) => <li key={i}>{c}</li>)}</ul>
+        {fraicheur.changements.length > 3 && (
+          <button type="button" onClick={() => setTout(t => !t)} className="mt-1 text-[#0B6E80] underline">
+            {tout ? 'Moins' : `Voir les ${fraicheur.changements.length - 3} autres`}
+          </button>
+        )}
+      </div>
+      {onRegenerate && (
+        <button type="button" onClick={onRegenerate}
+          title="Nouvelle génération à partir de la fiche et des procédures actuelles (de 2 à 6 minutes) ; cette version reste dans la bibliothèque"
+          className="shrink-0 px-3 py-1.5 text-xs font-semibold text-white bg-[#0B6E80] hover:bg-[#095a69] rounded-lg">
+          Régénérer
+        </button>
+      )}
+    </div>
+  );
+}
+
+function Rattachements({ specId, onLinked }: { specId: string; onLinked: () => void }) {
+  const [liens, setLiens] = useState<Rattachement[] | null>(null);
+  const [choix, setChoix] = useState<Set<number>>(new Set());
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+  const charger = useCallback(() => {
+    specificationsApi.rattachements(specId)
+      .then(r => { setLiens(r.liens); setChoix(new Set(r.liens.map((_, i) => i))); })
+      .catch(() => setLiens([]));
+  }, [specId]);
+  useEffect(() => { charger(); }, [charger]);
+  if (!liens || !liens.length) return null;
+  const groupes = new Map<string, number[]>();
+  liens.forEach((l, i) => { const k = `${l.code} ${l.procedure}`; groupes.set(k, [...(groupes.get(k) ?? []), i]); });
+  const basculer = (i: number) => setChoix(c => { const n = new Set(c); if (n.has(i)) n.delete(i); else n.add(i); return n; });
+  const enregistrer = async () => {
+    setBusy(true); setMsg('');
+    try {
+      const r = await specificationsApi.rattacher(specId, liens.filter((_, i) => choix.has(i)).map(l => ({ workflow_id: l.workflow_id, etape_id: l.etape_id, ecran_id: l.ecran_id })));
+      setMsg(`${r.enregistres} lien${r.enregistres > 1 ? 's' : ''} enregistré${r.enregistres > 1 ? 's' : ''} dans les procédures.`
+        + (r.procedures_refusees.length ? ` Non enregistrés, faute de droit sur : ${r.procedures_refusees.join(', ')}.` : ''));
+      charger(); onLinked();
+    } catch (e: any) { setMsg(e.message); }
+    finally { setBusy(false); }
+  };
+  return (
+    <section className="mt-8">
+      <h3 className="text-sm font-semibold text-gray-900">Relier les étapes aux écrans de la fiche ({liens.length})</h3>
+      <p className="text-xs text-gray-600 mt-0.5">
+        Les cas d'utilisation nomment l'écran où se fait chaque étape. Enregistrés dans les procédures, ces liens servent
+        aux fiches, au prototype et aux prochaines spécifications. Chaque procédure garde une version de l'état précédent.
+      </p>
+      <div className="mt-2 border-t border-gray-200 divide-y divide-gray-200">
+        {[...groupes.entries()].map(([titre, idx]) => (
+          <div key={titre} className="py-2">
+            <p className="text-xs font-semibold text-gray-800">{titre}</p>
+            <ul className="mt-1 space-y-1">
+              {idx.map(i => (
+                <li key={i}>
+                  <label className="flex items-start gap-2 text-sm">
+                    <input type="checkbox" checked={choix.has(i)} onChange={() => basculer(i)} className="mt-1 accent-[#0B6E80]" />
+                    <span><span className="text-gray-600">Étape {liens[i].etape_id}</span> {liens[i].etape} <span className="text-gray-600">: écran</span> {liens[i].ecran}</span>
+                  </label>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
+      </div>
+      <div className="mt-3 flex flex-wrap items-center gap-3">
+        <button type="button" onClick={enregistrer} disabled={busy || !choix.size}
+          className="px-3 py-1.5 text-xs font-semibold text-white bg-[#0B6E80] hover:bg-[#095a69] rounded-lg disabled:opacity-50">
+          {busy ? 'Enregistrement…' : `Enregistrer ${choix.size} lien${choix.size > 1 ? 's' : ''} dans les procédures`}
+        </button>
+        {msg && <p role="status" className="text-xs text-gray-800">{msg}</p>}
+      </div>
+    </section>
+  );
+}
+
+function ControlePanel({ controle, specId, onLinked }: { controle: Controle | null; specId: string; onLinked: () => void }) {
   if (!controle) {
     return <div className="flex items-center justify-center h-full"><Loader2 className="w-6 h-6 animate-spin text-[#0B6E80]" /></div>;
   }
@@ -440,6 +558,7 @@ function ControlePanel({ controle }: { controle: Controle | null }) {
           );
         })}
         {!controle.points.length && <p className="mt-6 text-sm text-gray-700">Rien à signaler : tout le document est tiré des sources.</p>}
+        {controle.sources && <Rattachements specId={specId} onLinked={onLinked} />}
       </div>
     </div>
   );
@@ -449,7 +568,7 @@ function ControlePanel({ controle }: { controle: Controle | null }) {
 
 const JOB_KEY = 'processmate:spec-generation';
 
-function GenerateTab({ onGenerated }: { onGenerated: (spec: SpecificationSummary) => void }) {
+function GenerateTab({ onGenerated, initialToolId }: { onGenerated: (spec: SpecificationSummary) => void; initialToolId?: string }) {
   const { procedures, fetchProcedures } = useProceduresStore();
   const [procedureIds, setProcIds]      = useState<string[]>([]);
   const [title, setTitle]               = useState('');
@@ -459,9 +578,9 @@ function GenerateTab({ onGenerated }: { onGenerated: (spec: SpecificationSummary
   const [loading, setLoading]           = useState(false);
   const [error, setError]               = useState('');
   // ── Périmètre : des procédures, ou un applicatif (ses usages dans toutes les procédures) ──
-  const [mode, setMode]                 = useState<'procedures' | 'applicatif'>('procedures');
+  const [mode, setMode]                 = useState<'procedures' | 'applicatif'>(initialToolId ? 'applicatif' : 'procedures');
   const [tools, setTools]               = useState<Tool[]>([]);
-  const [toolId, setToolId]             = useState('');
+  const [toolId, setToolId]             = useState(initialToolId ?? '');
   const [toolQuery, setToolQuery]       = useState('');
 
   // ── Sources enrichies ──
@@ -932,8 +1051,30 @@ function LibraryTab({ onPreview }: { onPreview: (spec: SpecificationSummary) => 
 // ─── COMPOSANT PRINCIPAL ──────────────────────────────────────────────────────
 
 export default function SpecificationsPanel({ onOpenMockups }: { onOpenMockups?: () => void }) {
+  const params = useSearchParams();
   const [activeTab, setActiveTab]         = useState<SubTab>('generate');
   const [previewSpec, setPreviewSpec]     = useState<SpecificationSummary | null>(null);
+  // l'onglet Générer est remonté (clé) pour reprendre une génération relancée ou un applicatif choisi ailleurs
+  const [gen, setGen] = useState<{ key: number; toolId?: string }>(() => ({ key: 0, toolId: params.get('applicatif') ?? undefined }));
+
+  // lien depuis une fiche applicatif alors que le panneau est déjà ouvert
+  const applicatifDemande = params.get('applicatif');
+  useEffect(() => {
+    if (!applicatifDemande) return;
+    setGen(g => g.toolId === applicatifDemande ? g : { key: g.key + 1, toolId: applicatifDemande });
+    setActiveTab('generate');
+  }, [applicatifDemande]);
+
+  const handleRegenerate = useCallback(async (s: SpecificationSummary) => {
+    if (!s.scope_id) return;
+    try {
+      const { job_id } = await specificationsApi.startGeneration({ scope_type: 'applicatif', scope_id: s.scope_id, title: s.title });
+      sessionStorage.setItem(JOB_KEY, job_id);
+      setPreviewSpec(null);
+      setGen(g => ({ key: g.key + 1, toolId: s.scope_id ?? undefined }));
+      setActiveTab('generate');
+    } catch (e: any) { alert(e.message); }
+  }, []);
 
   const handleGenerated = useCallback((spec: SpecificationSummary) => setPreviewSpec(spec), []);
 
@@ -962,7 +1103,7 @@ export default function SpecificationsPanel({ onOpenMockups }: { onOpenMockups?:
 
       {/* Content */}
       <div className="flex-1 overflow-hidden">
-        {activeTab === 'generate' && <GenerateTab onGenerated={handleGenerated} />}
+        {activeTab === 'generate' && <GenerateTab key={gen.key} initialToolId={gen.toolId} onGenerated={handleGenerated} />}
         {activeTab === 'library'  && <LibraryTab  onPreview={setPreviewSpec} />}
       </div>
 
@@ -971,6 +1112,7 @@ export default function SpecificationsPanel({ onOpenMockups }: { onOpenMockups?:
         <SFDPreviewModal
           summary={previewSpec}
           onClose={() => setPreviewSpec(null)}
+          onRegenerate={handleRegenerate}
         />
       )}
     </div>

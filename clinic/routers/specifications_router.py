@@ -16,7 +16,7 @@ from typing import List, Optional, Dict, Any
 
 import httpx
 import openpyxl
-from fastapi import APIRouter, HTTPException, Form, File, UploadFile
+from fastapi import APIRouter, HTTPException, Form, File, Request, UploadFile
 from fastapi.responses import HTMLResponse, Response
 from google.genai import types as genai_types
 from pydantic import BaseModel
@@ -31,6 +31,8 @@ from sfd.controle import controler
 from sfd.sources import charger_faits, faits_applicatif
 from sfd.redaction import rediger_applicatif
 from sfd.prototype_renderer import render_prototype
+from sfd.livrables import adequation_xlsx, jira_csv, recette_xlsx
+from sfd.suivi import appliquer_rattachements, fraicheur, rattachements
 from urllib.parse import quote
 from sfd.themes import list_themes
 from sfd.schema import SFDDocument
@@ -509,6 +511,118 @@ async def prototype_specification(spec_id: str):
         media_type = "text/html; charset=utf-8",
         headers    = {"Content-Disposition": f"attachment; filename=\"{ascii_name}.html\"; filename*=UTF-8''{quote(fname)}.html"},
     )
+
+
+_LIVRABLES = {
+    "recette":    ("Cahier de recette", "xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+    "adequation": ("Matrice d'adéquation", "xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+    "jira":       ("Backlog Jira", "csv", "text/csv; charset=utf-8"),
+}
+
+
+@router.get("/{spec_id}/livrables/{kind}")
+async def livrable_specification(spec_id: str, kind: str):
+    """Livrables tirés de la spécification sans IA : cahier de recette, matrice d'adéquation, backlog Jira (CSV)."""
+    if kind not in _LIVRABLES:
+        raise HTTPException(404, "Livrable inconnu")
+    db = get_supabase()
+    res = db.table("specifications").select("sfd_json, title, status, scope_type, scope_id, scope_name, procedure_ids").eq("id", spec_id).execute()
+    if not res.data:
+        raise HTTPException(404, "Spécification introuvable")
+    row = res.data[0]
+    sfd, faits, _ = _prepare(row)
+    label = _scope_label(row)
+    nom, ext, mime = _LIVRABLES[kind]
+    if kind == "recette":
+        content = recette_xlsx(sfd, label)
+    elif kind == "adequation":
+        content = adequation_xlsx(sfd, label)
+    else:
+        content = jira_csv(sfd, faits.applicatif if faits else (row.get("scope_name") or ""))
+    fname = f"{nom}, {(row.get('title') or 'specification').replace('/', '-')[:70]}"
+    ascii_name = fname.encode("ascii", "ignore").decode().strip() or kind
+    return Response(content=content, media_type=mime,
+                    headers={"Content-Disposition": f"attachment; filename=\"{ascii_name}.{ext}\"; filename*=UTF-8''{quote(fname)}.{ext}"})
+
+
+def _row(spec_id: str, champs: str = "sfd_json, title, status, scope_type, scope_id, scope_name, procedure_ids, created_at") -> Dict:
+    res = get_supabase().table("specifications").select(champs).eq("id", spec_id).execute()
+    if not res.data:
+        raise HTTPException(404, "Spécification introuvable")
+    return res.data[0]
+
+
+@router.get("/{spec_id}/fraicheur")
+async def fraicheur_specification(spec_id: str):
+    """Ce qui a changé dans la fiche et les procédures depuis la génération (spécification d'applicatif)."""
+    import asyncio
+    row = _row(spec_id, "scope_type, scope_id, procedure_ids, created_at")
+    if row.get("scope_type") != "applicatif" or not row.get("scope_id"):
+        return {"success": True, "fraicheur": None}
+    try:
+        detail, procedures = await asyncio.to_thread(_resolve_tool_scope, row["scope_id"])
+    except HTTPException as exc:
+        if exc.status_code == 404:
+            return {"success": True, "fraicheur": {"a_jour": False, "changements": ["L'applicatif n'existe plus au référentiel."]}}
+        raise
+    return {"success": True, "fraicheur": fraicheur(row.get("created_at"), detail, procedures, row.get("procedure_ids") or [])}
+
+
+@router.get("/{spec_id}/rattachements")
+async def rattachements_proposes(spec_id: str):
+    """Liens étape ↔ écran de la fiche établis par les cas d'utilisation, absents des procédures."""
+    row = _row(spec_id)
+    sfd, faits, _ = _prepare(row)
+    return {"success": True, "liens": rattachements(sfd, faits) if faits else []}
+
+
+class _Lien(BaseModel):
+    workflow_id: str
+    etape_id: str
+    ecran_id: str
+
+
+class _Rattacher(BaseModel):
+    liens: List[_Lien]
+
+
+@router.post("/{spec_id}/rattachements")
+async def rattacher_etapes(spec_id: str, body: _Rattacher, request: Request):
+    """Enregistre dans les procédures les liens choisis parmi ceux que la spécification propose (jamais d'autres),
+    avec le droit d'écriture de chaque procédure et une version « spécification »."""
+    from manager import version_store
+    from manager.save_targets import enforce_write
+    row = _row(spec_id)
+    sfd, faits, _ = _prepare(row)
+    proposes = {(l["workflow_id"], l["etape_id"], l["ecran_id"]) for l in (rattachements(sfd, faits) if faits else [])}
+    choisis = [l.model_dump() for l in body.liens if (l.workflow_id, l.etape_id, l.ecran_id) in proposes]
+    if not choisis:
+        raise HTTPException(400, "Aucun lien à enregistrer parmi ceux que la spécification propose")
+    db = get_supabase()
+    faits_ok, refuses = 0, []
+    par_wf: Dict[str, List[Dict]] = {}
+    for l in choisis:
+        par_wf.setdefault(l["workflow_id"], []).append(l)
+    from manager import access_control as ac
+    user = ac._request_user(request)
+    for wf_id, liens in par_wf.items():
+        wf = (db.table("workflows").select("id, session_id, title, workflow_json, enrichments_json, procedure_metadata_json")
+              .eq("id", wf_id).execute().data or [None])[0]
+        if not wf:
+            continue
+        try:
+            enforce_write(request, wf_id)
+        except HTTPException:
+            refuses.append((wf.get("procedure_metadata_json") or {}).get("nom") or wf.get("title") or wf_id)
+            continue
+        # liens d'écran : pas une modification du contenu de la procédure (pas de last_modified_at, sinon la
+        # spécification se signalerait « à mettre à jour » à cause de ses propres liens) ; la version garde la trace
+        update = {"enrichments_json": appliquer_rattachements(wf.get("enrichments_json"), liens)}
+        db.table("workflows").update(update).eq("id", wf_id).execute()
+        version_store.record_save(wf_id, wf, {**wf, **update}, "spécification", getattr(user, "id", None))
+        faits_ok += len(liens)
+    _FAITS_CACHE.pop(str(row.get("scope_id")), None)
+    return {"success": True, "enregistres": faits_ok, "procedures_refusees": refuses}
 
 
 @router.get("/{spec_id}/controle")

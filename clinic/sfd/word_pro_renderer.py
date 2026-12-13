@@ -14,7 +14,7 @@ from typing import Callable, List, Optional, Sequence
 from manager.tool_references import norm
 from processor.word_pro import ProDoc
 
-from .controle import A_TRANCHER, Rapport, controler, couverture
+from .controle import A_TRANCHER, Rapport, controler, couverture, couvrant
 from .diagrams import carte_echanges_png, schema_png
 from .doc_html import HtmlDoc
 from .schema import SFDDocument
@@ -253,7 +253,7 @@ def _ecrire(d, sfd: SFDDocument, faits: Optional[Faits], r: Rapport, scope_label
                 continue
             vues.add((p.titre, p.ref))
             for i, e in enumerate(p.etapes):
-                lignes.append(["" if i else p.libelle, e.id, e.libelle, _join(cov.get((p.titre, e.id), [])) or "À couvrir"])
+                lignes.append(["" if i else p.libelle, e.id, e.libelle, _join(couvrant(cov, p, e.id)) or "À couvrir"])
         d.table(["Procédure", "Étape", "Libellé", "Fonctions"], lignes, [5.6, 1.2, 7.6, 2.6], num_cols=[1], size=8.5)
     elif sfd.matrice_tracabilite:
         P.h1("Traçabilité")

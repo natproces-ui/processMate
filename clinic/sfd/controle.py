@@ -180,13 +180,15 @@ def couverture(sfd: SFDDocument, faits: Faits) -> Dict[Tuple[str, str], List[str
     chaque fonction cite (« P07-12 », codes figés dans sfd.sources). Anciennes : lecture du texte des fonctions."""
     cov: Dict[Tuple[str, str], List[str]] = {}
     if sfd.sources and any(f.etapes_sources for m in sfd.modules for f in m.fonctions):
-        titres = {s.code: s.titre for s in sfd.sources}
+        # codes figés à la génération : la procédure est retrouvée par son identifiant (deux procédures
+        # homonymes restent distinctes, un ajout de procédure depuis ne décale rien), à défaut par son titre
+        cles = {s.code: (s.workflow_id or s.titre) for s in sfd.sources}
         for m in sfd.modules:
             for f in m.fonctions:
                 for ref in f.etapes_sources:
                     code, _, num = ref.strip().partition("-")
-                    if code in titres and num:
-                        k = (titres[code], num.strip())
+                    if code in cles and num:
+                        k = (cles[code], num.strip())
                         cov.setdefault(k, [])
                         if f.id not in cov[k]:
                             cov[k].append(f.id)
@@ -209,12 +211,17 @@ def couverture(sfd: SFDDocument, faits: Faits) -> Dict[Tuple[str, str], List[str
     return cov
 
 
+def couvrant(cov: Dict[Tuple[str, str], List[str]], p: Procedure, num: str) -> List[str]:
+    """Fonctions qui reprennent l'étape num de la procédure p (clé identifiant, sinon titre)."""
+    return cov.get((p.id, num)) or cov.get((p.titre, num)) or []
+
+
 def _couverture(sfd: SFDDocument, faits: Faits, r: Rapport):
     cov = couverture(sfd, faits)
     r.etapes_total = faits.nb_etapes
-    r.etapes_couvertes = sum(1 for p in faits.procedures for e in p.etapes if cov.get((p.titre, e.id)))
+    r.etapes_couvertes = sum(1 for p in faits.procedures for e in p.etapes if couvrant(cov, p, e.id))
     for p in faits.procedures:
-        manquantes = [e for e in p.etapes if not cov.get((p.titre, e.id))]
+        manquantes = [e for e in p.etapes if not couvrant(cov, p, e.id)]
         if manquantes and len(manquantes) == len(p.etapes):
             r.add(A_TRANCHER, "Traçabilité", f"Aucune fonction ne couvre les étapes de cette procédure réalisées avec "
                   f"{faits.applicatif} ({', '.join(e.id for e in manquantes)}).", p.libelle)

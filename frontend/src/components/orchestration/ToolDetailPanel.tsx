@@ -11,7 +11,7 @@
 import { useEffect, useState } from 'react';
 import {
     X, Plus, Trash2, Sparkles, Loader2, Upload, Monitor,
-    AlertCircle, Check, Hash, ClipboardList, Database, Pencil, GitMerge, Info,
+    AlertCircle, Check, Hash, ClipboardList, Database, Pencil, GitMerge, Info, BookOpen,
 } from 'lucide-react';
 import {
     toolsApi, type ToolDetail, type ToolScreen, type ToolCode,
@@ -20,6 +20,7 @@ import {
     type ToolBusinessRule, type ToolDataEntity, type ScreenUsage, type Tool, type ToolUsage, splitToolNames,
     type ToolIdentity, LIFECYCLE_LABELS, CRITICALITY_LABELS,
 } from '@/lib/toolsApi';
+import NextLink from 'next/link';
 import ReportToolIssueButton from '@/components/shared/ReportToolIssueButton';
 import { useAuth } from '@/context/AuthContext';
 import { announceToolRenamed } from '@/lib/toolRename';
@@ -134,6 +135,13 @@ function OneToolPanel({ toolName, onClose, switcher }: ToolDetailPanelProps & { 
                         {switcher}
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
+                        {editable && toolId && (
+                            <NextLink href={`/orchestration?tab=specifications&applicatif=${encodeURIComponent(toolId)}`} onClick={onClose}
+                                title="Spécification fonctionnelle de l'applicatif, tirée de cette fiche et des procédures qui l'utilisent"
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium border border-[#0B6E80] text-[#0B6E80] rounded-lg hover:bg-[#0B6E80]/5">
+                                <BookOpen className="w-3.5 h-3.5" />Spécifier
+                            </NextLink>
+                        )}
                         <ReportToolIssueButton toolName={name} />
                         <button type="button" onClick={onClose} className="p-1.5 hover:bg-gray-100 rounded-lg" title="Fermer">
                             <X className="w-4 h-4 text-gray-500" />
