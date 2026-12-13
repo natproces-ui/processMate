@@ -663,6 +663,62 @@ def modele_donnees(sfd) -> Optional[Page]:
     return page(f'<div class="fig"><div class="mdl">{"".join(boites)}</div>{leg}</div>', css, wires=wl)
 
 
+# ─── matrice de traçabilité ──────────────────────────────────────────────────
+
+def matrice(groupes: Sequence[Tuple[str, Sequence[Tuple[str, str, Sequence[str]]]]], fonctions: Sequence[Tuple[str, str]],
+            par_figure: int = 42) -> List[Page]:
+    """Étapes des procédures en lignes (regroupées par procédure), fonctions en colonnes, une marque à chaque
+    étape reprise par la fonction. Une étape reprise par aucune fonction le dit en toutes lettres.
+    Découpée en plusieurs figures au-delà de par_figure étapes ; les colonnes restent les mêmes d'une figure à l'autre."""
+    cols = [f for f in fonctions if any(f[0] in fs for _, et in groupes for _, _, fs in et)]
+    if not cols or not groupes:
+        return []
+    # découpe : une procédure n'est coupée que si elle dépasse à elle seule la taille d'une figure
+    pages, cur, n, vus = [], [], 0, set()
+    for titre, etapes in groupes:
+        etapes = list(etapes)
+        while etapes:
+            place = par_figure - n
+            if place < min(len(etapes), 4) and cur:
+                pages.append(cur); cur, n = [], 0
+                continue
+            part, etapes = etapes[:place], etapes[place:]
+            cur.append((titre + (" (suite)" if titre in vus else ""), part)); n += len(part); vus.add(titre)
+    if cur:
+        pages.append(cur)
+    ids = [f[0] for f in cols]
+    tete = "".join(f'<th class="v"><div>{e(fid)}</div></th>' for fid in ids)
+    leg = "".join(f'<div><b>{e(fid)}</b> {e(_court(nom, 58))}</div>' for fid, nom in cols)
+    css = f"""
+table.mx{{border-collapse:collapse;font-size:12.5px}}
+.mx th,.mx td{{border:1px solid #A9C6CC;padding:0}}
+.mx th.v{{height:64px;width:26px;vertical-align:bottom;background:{PETROLE};color:#fff;border-color:{PETROLE}}}
+.mx th.v div{{writing-mode:vertical-rl;transform:rotate(180deg);font-size:11.5px;font-weight:bold;padding:6px 0;margin:0 auto}}
+.mx th.h{{background:{PETROLE};color:#fff;text-align:left;padding:6px 9px;font-size:12px;border-color:{PETROLE};vertical-align:bottom}}
+.mx td.p{{font-weight:bold;padding:7px 9px 5px;background:#E4F2F4}}
+.mx td.n{{text-align:right;padding:4px 8px;width:34px;color:{GRIS}}}
+.mx td.l{{padding:4px 9px;width:330px;line-height:1.25}}
+.mx td.c{{text-align:center;width:26px}}
+.mx i{{display:inline-block;width:10px;height:10px;border-radius:50%;background:{PETROLE}}}
+.mx .ac{{font-weight:bold}}
+.lg2{{display:grid;grid-template-columns:repeat(3,1fr);gap:3px 18px;font-size:11.5px;margin-top:12px;max-width:{404 + 26 * len(ids)}px}}
+.lg2 b{{color:{PETROLE}}}
+"""
+    out = []
+    for bloc in pages:
+        lignes = []
+        for titre, etapes in bloc:
+            lignes.append(f'<tr><td class="p" colspan="{2 + len(ids)}">{e(titre)}</td></tr>')
+            for num, lib, fs in etapes:
+                marques = "".join(f'<td class="c">{"<i></i>" if fid in fs else ""}</td>' for fid in ids)
+                lib_h = e(_court(lib, 90)) + ("" if fs else ' <span class="ac">(à couvrir)</span>')
+                lignes.append(f'<tr><td class="n">{e(num)}</td><td class="l">{lib_h}</td>{marques}</tr>')
+        corps = (f'<div class="fig"><table class="mx"><thead><tr><th class="h">Étape</th><th class="h">Libellé</th>{tete}</tr></thead>'
+                 f'<tbody>{"".join(lignes)}</tbody></table><div class="lg2">{leg}</div></div>')
+        out.append(page(corps, css))
+    return out
+
+
 def largeur_cm(img: Optional[bytes], maxi: float = 17.0) -> float:
     """Largeur d'impression d'une figure : 830 px de mise en page = 17 cm ; une petite figure n'est pas agrandie."""
     try:

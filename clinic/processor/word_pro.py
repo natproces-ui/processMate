@@ -12,7 +12,7 @@ from datetime import date
 from typing import Iterable, Optional, Sequence
 
 from docx import Document
-from docx.enum.section import WD_ORIENT
+from docx.enum.section import WD_ORIENT, WD_SECTION
 from docx.enum.table import WD_TABLE_ALIGNMENT, WD_CELL_VERTICAL_ALIGNMENT
 from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_BREAK, WD_TAB_ALIGNMENT
 from docx.oxml import OxmlElement
@@ -160,7 +160,8 @@ class ProDoc:
         sec.top_margin, sec.bottom_margin = Cm(2.2), Cm(2)
         sec.header_distance = sec.footer_distance = Cm(1)
         sec.different_first_page_header_footer = True
-        self._header_footer(sec, header_label or title)
+        self._label = header_label or title
+        self._header_footer(sec, self._label)
         # le sommaire et les numéros de page se mettent à jour à l'ouverture
         settings = self.doc.settings.element
         upd = OxmlElement("w:updateFields"); upd.set(qn("w:val"), "true"); settings.append(upd)
@@ -182,10 +183,20 @@ class ProDoc:
             s.paragraph_format.keep_with_next = True
         st["List Bullet"].font.size = Pt(10)
 
-    def _header_footer(self, sec, label: str):
+    def _header_footer(self, sec, label: str, partie: bool = False):
         hp = sec.header.paragraphs[0]
         hp.text = ""
         r = hp.add_run(label); r.font.size = Pt(8.5); r.font.color.rgb = rgb(GRIS)
+        # à droite : la partie en cours (titre de niveau 1 le plus proche), calculée par Word
+        htabs = hp.paragraph_format.tab_stops
+        htabs.add_tab_stop(Cm(8.25), WD_TAB_ALIGNMENT.CLEAR); htabs.add_tab_stop(Cm(16.51), WD_TAB_ALIGNMENT.CLEAR)
+        htabs.add_tab_stop(Cm(17), WD_TAB_ALIGNMENT.RIGHT)
+        if partie:
+            hp.add_run("\t")
+            run = _field(hp, "STYLEREF 1", ""); run.font.size = Pt(8.5); run.font.bold = True; run.font.color.rgb = rgb(PETROLE)
+        if partie:   # section des parties : son propre pied de page aussi (la page de garde n'en a pas)
+            sec.footer.is_linked_to_previous = True
+            return
         fp = sec.footer.paragraphs[0]
         _para_top_border(fp, LIGNE, 4)
         tabs = fp.paragraph_format.tab_stops   # le style Pied de page porte des taquets à 8,25 et 16,5 cm : annulés
@@ -197,7 +208,7 @@ class ProDoc:
         run = _field(fp, "NUMPAGES", "1"); run.font.size = Pt(8.5); run.font.color.rgb = rgb(GRIS)
 
     # page de garde : le genre du document en petit, le titre en grand, les faits dans un tableau sobre
-    def cover(self, kicker: str, facts: Sequence[tuple[str, str]] = (), note: str = ""):
+    def cover(self, kicker: str, facts: Sequence[tuple[str, str]] = (), note: str = "", validation: Sequence[tuple[str, str]] = ()):
         """Page de garde : filet pétrole en tête de page, le genre du document, le titre en grand, puis la fiche
         d'identification du document en grille et, en bas, l'avertissement sur les sources."""
         d = self.doc
@@ -226,6 +237,27 @@ class ProDoc:
                 c[1].text = ""; rr = c[1].paragraphs[0].add_run(v); rr.font.size = Pt(10); rr.font.color.rgb = rgb(ENCRE)
                 for cc in c:
                     cc.paragraphs[0].paragraph_format.space_after = Pt(0)
+        if validation:
+            # circuit de validation : qui rédige, vérifie, approuve ; cases à remplir à la signature
+            p = d.add_paragraph(); p.paragraph_format.space_before = Pt(22); p.paragraph_format.space_after = Pt(6)
+            r = p.add_run("Circuit de validation"); r.font.size = Pt(10.5); r.font.bold = True; r.font.color.rgb = rgb(ENCRE)
+            t = d.add_table(rows=1, cols=5); t.alignment = WD_TABLE_ALIGNMENT.LEFT
+            _grille(t); _cell_margins(t, 85, 85, 115, 115)
+            larg = (3.2, 4.6, 3.6, 2.6, 3.0)
+            for i, h in enumerate(("", "Nom", "Fonction", "Date", "Visa")):
+                c = t.rows[0].cells[i]; c.width = Cm(larg[i]); _shade(c, PETROLE); c.text = ""
+                rr = c.paragraphs[0].add_run(h); rr.font.size = Pt(9.5); rr.font.bold = True; rr.font.color.rgb = rgb("FFFFFF")
+                c.paragraphs[0].paragraph_format.space_after = Pt(0)
+            for role, nom in validation:
+                row = t.add_row(); _cant_split(row)
+                trPr = row._tr.get_or_add_trPr(); h = OxmlElement("w:trHeight"); h.set(qn("w:val"), "560"); h.set(qn("w:hRule"), "atLeast"); trPr.append(h)
+                for i, v in enumerate((role, nom, "", "", "")):
+                    c = row.cells[i]; c.width = Cm(larg[i]); c.text = ""
+                    c.vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT.CENTER
+                    if i == 0:
+                        _shade(c, TEINTE)
+                    rr = c.paragraphs[0].add_run(v); rr.font.size = Pt(9.5); rr.font.bold = i == 0; rr.font.color.rgb = rgb(ENCRE)
+                    c.paragraphs[0].paragraph_format.space_after = Pt(0)
         if note:
             d.add_paragraph().paragraph_format.space_after = Pt(18)
             p = d.add_paragraph()
@@ -267,8 +299,16 @@ class ProDoc:
     # texte
     def h1(self, text: str):
         """Titre de partie : commence une page, filet pétrole dessous."""
+        if getattr(self, "_break_next", False):
+            # après le sommaire : nouvelle section, dont l'en-tête rappelle la partie en cours
+            sec = self.doc.add_section(WD_SECTION.NEW_PAGE)
+            sec.different_first_page_header_footer = False
+            sec.header.is_linked_to_previous = False
+            for q in sec.header.paragraphs:
+                q.text = ""
+            self._header_footer(sec, self._label, partie=True)
         p = self.doc.add_paragraph(text, style="Heading 1"); _para_border_bottom(p, PETROLE, 8)
-        p.paragraph_format.page_break_before = (self._started and self._part_breaks) or getattr(self, "_break_next", False)
+        p.paragraph_format.page_break_before = self._started and self._part_breaks and not getattr(self, "_break_next", False)
         self._break_next = False
         if not self._part_breaks and self._started:
             p.paragraph_format.space_before = Pt(22)

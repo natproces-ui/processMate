@@ -56,6 +56,7 @@ table.kv.g{{margin-bottom:16px}}
 .cover{{border-top:6px solid {PETROLE};border-bottom:0;padding-top:56px}}
 .cover .title{{margin-bottom:10px}}.cover .subtitle{{padding-bottom:22px;border-bottom:3px solid {PETROLE};margin-bottom:30px}}
 .idt{{font-weight:bold;margin:0 0 6px}}
+table.val td{{height:40px}}table.val td.b{{background:#E4F2F4;width:22%}}
 table.facts.g{{width:100%;max-width:620px}}table.facts.g td{{border:1px solid #A9C6CC;padding:8px 11px}}
 table.facts.g td:first-child{{background:#E4F2F4;color:{ENCRE};font-weight:bold;width:34%}}
 .cover .note{{margin-top:26px}}
@@ -92,11 +93,18 @@ class HtmlDoc:
         self.heads.append((level, a, text))
         return a
 
-    def cover(self, kicker: str, facts: Sequence[tuple] = (), note: str = ""):
+    def cover(self, kicker: str, facts: Sequence[tuple] = (), note: str = "", validation: Sequence[tuple] = ()):
         rows = "".join(f"<tr><td>{_e(k)}</td><td>{_e(v)}</td></tr>" for k, v in facts if v)
+        circuit = ""
+        if validation:
+            circuit = ('<p class="idt" style="margin-top:22px">Circuit de validation</p><div class="scroll"><table class="t g val"><thead><tr>'
+                       + "".join(f"<th>{h}</th>" for h in ("", "Nom", "Fonction", "Date", "Visa")) + "</tr></thead><tbody>"
+                       + "".join(f'<tr><td class="b">{_e(r)}</td><td>{_e(n)}</td><td></td><td></td><td></td></tr>' for r, n in validation)
+                       + "</tbody></table></div>")
         self.parts.append(f'<div class="cover"><p class="kicker">{_e(kicker)}</p><p class="title">{_e(self.title)}</p>'
                           + (f'<p class="subtitle">{_e(self.subtitle)}</p>' if self.subtitle else "")
                           + (f'<p class="idt">Identification du document</p><table class="facts{self.g}">{rows}</table>' if rows else "")
+                          + circuit
                           + (f'<p class="note">{_e(note)}</p>' if note else "") + "</div>")
 
     def toc(self, title: str = "Sommaire"):

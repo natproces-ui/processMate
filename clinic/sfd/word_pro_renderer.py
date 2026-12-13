@@ -65,6 +65,19 @@ def _personnes(sfd: SFDDocument) -> List[str]:
     return [a.nom for a in sfd.acteurs if norm(a.nom) not in systemes]
 
 
+def _tracabilite(sfd: SFDDocument, faits: Faits):
+    """Étapes réalisées avec l'applicatif, par procédure (une seule fois chacune), et les fonctions qui les reprennent."""
+    cov = couverture(sfd, faits)
+    groupes, vues = [], set()
+    for p in sorted(faits.procedures, key=lambda p: norm(p.titre)):
+        if (p.titre, p.ref) in vues:
+            continue
+        vues.add((p.titre, p.ref))
+        groupes.append((p.libelle, [(e.id, e.libelle, couvrant(cov, p, e.id)) for e in p.etapes]))
+    fonctions = [(f.id, f.nom) for m in sfd.modules for f in m.fonctions]
+    return groupes, fonctions
+
+
 def dessiner(sfd: SFDDocument, faits: Optional[Faits]) -> Dict[str, Any]:
     """Toutes les figures du document, dessinées en une passe (un navigateur). Clé absente ou None : repli."""
     app = faits.applicatif if faits else (sfd.meta.nom_projet or "Applicatif")
@@ -97,6 +110,9 @@ def dessiner(sfd: SFDDocument, faits: Optional[Faits]) -> Dict[str, Any]:
                 out["esquisses"][ui.id] = s.png(F.ecran_esquisse(ui))
         for uc in sfd.cas_utilisation:
             out["parcours"][uc.id] = s.png(F.ecrans_parcourus(uc, faits, vignette))
+        if faits is not None and faits.procedures:
+            groupes, fonctions = _tracabilite(sfd, faits)
+            out["matrice"] = [s.png(p) for p in F.matrice(groupes, fonctions)]
         for sch in sfd.schemas_conceptuels:
             # séquences dessinées ici ; logigrammes par Graphviz, qui place mieux décisions et libellés
             out["schemas"][sch.id] = s.png(F.sequence(sch, app, _personnes(sfd)))
@@ -118,7 +134,7 @@ def _ecrire(d, sfd: SFDDocument, faits: Optional[Faits], r: Rapport, scope_label
     d.cover("Spécification fonctionnelle détaillée", [(k, v) for k, v in [
         ("Procédures sources", str(len(faits.procedures)) if faits is not None and faits.procedures else ""), ("Version", m.version), ("Date", m.date), ("Statut", statut), ("Client", m.client),
         ("Auteurs", _join(m.auteurs)), ("Points à trancher", str(len(points)) if points else ""),
-    ] if v], note="Établi à partir des procédures formalisées dans ProcessMate et de la fiche de l'applicatif. "
+    ] if v], validation=[("Rédigé par", _join(m.auteurs)), ("Vérifié par", ""), ("Approuvé par", "")], note="Établi à partir des procédures formalisées dans ProcessMate et de la fiche de l'applicatif. "
                   "Chaque élément proposé au-delà de ces sources est signalé et repris dans les points à trancher.")
     d.toc()
     P = _Parties(d)
@@ -197,9 +213,12 @@ def _ecrire(d, sfd: SFDDocument, faits: Optional[Faits], r: Rapport, scope_label
     P.h1("Points à trancher en atelier")
     if points:
         d.para("Ce que les sources ne disent pas, ou que ce document propose au-delà d'elles. Chaque point est à confirmer "
-               "ou à corriger avec les métiers ; il disparaît de cette liste une fois la fiche ou la procédure complétée.", after=8, keep=True)
-        d.table(["N°", "Sujet", "Point", "Procédure ou élément"],
-                [[str(i), p.partie, p.texte, p.source] for i, p in enumerate(points, start=1)], [1, 2.8, 9, 4.2], num_cols=[0], size=8.5)
+               "ou à corriger avec les métiers ; il disparaît de cette liste une fois la fiche ou la procédure complétée. "
+               "Les colonnes Décision et Porteur se remplissent en séance.", after=8, keep=True)
+        # deux colonnes laissées vides, à remplir en atelier
+        d.table(["N°", "Sujet", "Point", "Procédure ou élément", "Décision", "Porteur"],
+                [[str(i), p.partie, p.texte, p.source, "", ""] for i, p in enumerate(points, start=1)],
+                [0.9, 2.2, 6.4, 3, 2.8, 1.7], num_cols=[0], size=8.5)
     else:
         d.muted("Aucun point en suspens : tout ce document est tiré des sources.")
 
@@ -343,15 +362,16 @@ def _ecrire(d, sfd: SFDDocument, faits: Optional[Faits], r: Rapport, scope_label
         P.h1("Traçabilité")
         d.para(f"Pour chaque procédure, les étapes réalisées avec {faits.applicatif} et les fonctions de ce document "
                "qui les reprennent. Une étape sans fonction figure dans les points à trancher.", after=8, keep=True)
-        cov = couverture(sfd, faits)
-        lignes, vues = [], set()
-        for p in sorted(faits.procedures, key=lambda p: norm(p.titre)):
-            if (p.titre, p.ref) in vues:
-                continue
-            vues.add((p.titre, p.ref))
-            for i, e in enumerate(p.etapes):
-                lignes.append(["" if i else p.libelle, e.id, e.libelle, _join(couvrant(cov, p, e.id)) or "À couvrir"])
-        d.table(["Procédure", "Étape", "Libellé", "Fonctions"], lignes, [5.2, 1.6, 7.6, 2.6], num_cols=[1], size=8.5)
+        mx = figs.get("matrice") or []
+        if mx and all(mx):
+            for i, png in enumerate(mx):
+                d.figure(png, f"Matrice de traçabilité : étapes des procédures et fonctions de {faits.applicatif}"
+                         + (f" ({i + 1} sur {len(mx)})" if len(mx) > 1 else ""), max_width_cm=F.largeur_cm(png), max_height_cm=23)
+        else:
+            groupes, _ = _tracabilite(sfd, faits)
+            lignes = [["" if i else titre, num, lib, _join(fs) or "À couvrir"]
+                      for titre, etapes in groupes for i, (num, lib, fs) in enumerate(etapes)]
+            d.table(["Procédure", "Étape", "Libellé", "Fonctions"], lignes, [5.2, 1.6, 7.6, 2.6], num_cols=[1], size=8.5)
     elif sfd.matrice_tracabilite:
         P.h1("Traçabilité")
         d.table(["Source", "Besoin", "Fonctions"],
