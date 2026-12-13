@@ -147,3 +147,18 @@ def test_rendu_reel(monkeypatch):
     assert F.executer(isolement) == ("avant", "fermé")
     doc = Document(io.BytesIO(render_docx_pro(_sfd(), "Applicatif TI+", f)))
     assert len(doc.inline_shapes) >= 5
+
+
+def test_sequence_message_vers_soi_tient_dans_la_figure():
+    from sfd.schema import SchemaConceptuel, MessageSequence as M
+    a, s = "ACT001: Gestionnaire BOI", "ACT002: Système BO Main"
+    sch = SchemaConceptuel(id="S", titre="t", type="sequence", participants=[a, s], messages=[
+        M(de=a, vers=s, texte="Demande de blocage de provision"),
+        M(de=s, vers=s, texte="Contrôle d'éligibilité du compte et suffisance de la provision (RG003)")])
+    pg = F.sequence(sch, "BO Main")
+    import re as _re
+    largeur = float(_re.search(r"\.seq\{position:relative;width:([\d.]+)px", pg.html).group(1))
+    soi = _re.search(r'class="msg soi" style="left:([\d.]+)px;width:([\d.]+)px', pg.html)
+    assert float(soi.group(1)) + float(soi.group(2)) <= largeur
+    assert 'class="pb app"' in pg.html and "Système BO Main" in pg.html   # le système n'est pas une personne
+    assert "ACT001" not in pg.html and "Gestionnaire BOI" in pg.html

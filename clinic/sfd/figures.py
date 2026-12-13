@@ -471,36 +471,51 @@ def sequence(sch, app: str, personnes: Sequence[str] = ()) -> Optional[Page]:
         return None
     parts = list(dict.fromkeys(list(sch.participants or []) + [x for m in msgs for x in (m.de, m.vers)]))
     idx = {p: i for i, p in enumerate(parts)}
-    W, X0, HEAD, LIGNE_TXT = 136, 74, 70, 16.5
+    CAR, LIGNE_TXT, HEAD, BOUCLE = 6.6, 16.5, 70, 40   # ≈ 6,6 px par caractère à 12,5 px
+
+    # écart entre deux lignes de vie : assez pour que le plus long message direct tienne sur trois lignes environ
+    voisins = [len(m.texte) for m in msgs if m.de != m.vers and abs(idx[m.de] - idx[m.vers]) == 1]
+    W = int(min(300, max(170, (max(voisins) * CAR / 3 + 40) if voisins else 170)))
+    BOITE = min(W - 16, 190)
+    SOI = 230                                        # libellé d'un message vers soi-même, à droite de la boucle
+    X0 = BOITE / 2 + 12
     xs = [X0 + i * W for i in range(len(parts))]
-    largeur = xs[-1] + X0
+    soi_dernier = any(m.de == m.vers and idx[m.de] == len(parts) - 1 for m in msgs)
+    largeur = xs[-1] + (BOUCLE + 14 + SOI + 10 if soi_dernier else X0)
 
     def place(m) -> Tuple[float, float]:
         a, b = xs[idx[m.de]], xs[idx[m.vers]]
-        return (a + 46, W - 50) if a == b else (min(a, b) + 16, abs(b - a) - 26)
+        if a == b:
+            return a + BOUCLE + 10, (SOI if idx[m.de] == len(parts) - 1 else W - BOUCLE - 22)
+        return min(a, b) + 14, abs(b - a) - 28
 
-    # hauteur de chaque message selon le nombre de lignes de son libellé (≈ 6,6 px par caractère à 12,5 px)
-    rangs, y = [], HEAD + 12
+    rangs, y = [], HEAD + 14
     for m in msgs:
-        larg = max(place(m)[1], 110)
-        lignes = max(1, math.ceil(len(m.texte) * 6.6 / (larg - 8)))
-        y += 18 + lignes * LIGNE_TXT
+        larg = place(m)[1]
+        lignes = max(1, math.ceil(len(m.texte) * CAR / (larg - 8)))
+        if m.de == m.vers:                           # libellé à côté de la boucle : il prend sa hauteur propre
+            y += max(26, lignes * LIGNE_TXT + 4)
+        else:
+            y += 18 + lignes * LIGNE_TXT
         rangs.append((y, lignes))
-        y += 12
+        y += 14
     hauteur = y + 14
     pers = {norm(p) for p in personnes}
+    na = norm(app)
     svg, labels = [], []
     for i, p in enumerate(parts):
         x = xs[i]
-        est_app = norm(p) == norm(app)
-        est_pers = bool(re.search(r"\(ACT\d+\)", p)) or norm(re.sub(r"\s*\(.*?\)\s*$", "", p)) in pers
-        lib = re.sub(r"\s*\(ACT\d+\)", "", p)
+        code = re.search(r"\(?ACT\d+\)?\s*:?", p)
+        lib = re.sub(r"\s*\(ACT\d+\)|^\s*ACT\d+\s*:\s*", "", p).strip() or p
+        systeme = bool(re.match(r"(?i)syst[eè]me\b", lib))
+        est_app = bool(na) and (norm(lib) == na or systeme and norm(lib).endswith(na))
+        est_pers = not est_app and not systeme and (bool(code) or norm(lib) in pers)
         svg.append(f'<line x1="{x}" y1="{HEAD}" x2="{x}" y2="{hauteur - 8}" stroke="{LIGNE}" stroke-dasharray="4 3"/>')
         if est_pers:
-            labels.append(f'<div class="pp" style="left:{x - W / 2 + 6}px;width:{W - 12}px;top:0;height:{HEAD - 6}px">'
+            labels.append(f'<div class="pp" style="left:{x - BOITE / 2}px;width:{BOITE}px;top:0;height:{HEAD - 6}px">'
                           f'{_personne(15)}<div>{e(lib)}</div></div>')
         else:
-            labels.append(f'<div class="pb{" app" if est_app else ""}" style="left:{x - W / 2 + 8}px;width:{W - 16}px;top:6px;height:{HEAD - 14}px">'
+            labels.append(f'<div class="pb{" app" if est_app else ""}" style="left:{x - BOITE / 2}px;width:{BOITE}px;top:6px;height:{HEAD - 14}px">'
                           f"<div>{e(lib)}</div></div>")
     for k, m in enumerate(msgs):
         y, lignes = rangs[k]
@@ -508,30 +523,33 @@ def sequence(sch, app: str, personnes: Sequence[str] = ()) -> Optional[Page]:
         coul = GRIS if m.retour else ENCRE
         dash = ' stroke-dasharray="5 3"' if m.retour else ""
         gauche, larg = place(m)
+        h = lignes * LIGNE_TXT + 4
         if a == b:
-            svg.append(f'<path d="M{a},{y - 10} h40 v18 h-36" fill="none" stroke="{coul}" stroke-width="1.2"{dash} marker-end="url(#f)"/>')
+            svg.append(f'<path d="M{a},{y - 18} h{BOUCLE} v18 h-{BOUCLE - 4}" fill="none" stroke="{coul}" stroke-width="1.2"{dash} marker-end="url(#f)"/>')
+            labels.append(f'<div class="msg soi" style="left:{gauche}px;width:{larg}px;top:{y - 9 - h / 2}px;height:{h}px">'
+                          f"<div>{e(m.texte)}</div></div>")
         else:
             svg.append(f'<line x1="{a}" y1="{y}" x2="{b + (-4 if b > a else 4)}" y2="{y}" stroke="{coul}" stroke-width="1.2"{dash} marker-end="url(#f)"/>')
-        svg.append(f'<circle cx="{a}" cy="{y}" r="9" fill="{PETROLE}"/><text x="{a}" y="{y + 3.6}" text-anchor="middle" font-size="10" '
-                   f'font-weight="bold" fill="#fff" font-family="Arial">{k + 1}</text>')
-        h = lignes * LIGNE_TXT + 8
-        labels.append(f'<div class="msg" style="left:{gauche}px;width:{max(larg, 110)}px;top:{y - 12 - h}px;height:{h}px">'
-                      f"<div>{e(m.texte)}</div></div>")
+            labels.append(f'<div class="msg" style="left:{gauche}px;width:{larg}px;top:{y - 6 - h}px;height:{h}px">'
+                          f"<div>{e(m.texte)}</div></div>")
+        svg.append(f'<circle cx="{a}" cy="{y if a != b else y - 18}" r="9" fill="{PETROLE}"/><text x="{a}" y="{(y if a != b else y - 18) + 3.6}" '
+                   f'text-anchor="middle" font-size="10" font-weight="bold" fill="#fff" font-family="Arial">{k + 1}</text>')
     css = f"""
 .seq{{position:relative;width:{largeur}px;height:{hauteur}px}}
-.seq svg{{position:absolute;left:0;top:0}}
+.seq > svg{{position:absolute;left:0;top:0}}
 .pb,.pp,.msg{{position:absolute;display:flex;justify-content:center;text-align:center}}
 .pb{{border:1.2px solid {ENCRE};border-radius:5px;align-items:center;font-size:12.5px;font-weight:bold;padding:0 6px;background:#fff}}
 .pb.app{{border:2.2px solid {PETROLE};color:{PETROLE}}}
 .pp{{flex-direction:column;align-items:center;justify-content:flex-end;font-size:12.5px;font-weight:bold;gap:2px;line-height:1.2}}
 .msg{{align-items:flex-end;font-size:12.5px;line-height:{LIGNE_TXT}px}}
+.msg.soi{{justify-content:flex-start;text-align:left;align-items:center}}
 .msg div{{background:#fff;padding:0 4px}}
 """
     marker = (f'<defs><marker id="f" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">'
               f'<path d="M0,0 L10,5 L0,10 z" fill="{ENCRE}"/></marker></defs>')
     corps = (f'<div class="fig"><div class="seq"><svg width="{largeur}" height="{hauteur}">{marker}{"".join(svg)}</svg>'
              f'{"".join(labels)}</div></div>')
-    return page(corps, css, largeur=max(1400, largeur + 60))
+    return page(corps, css, largeur=max(1400, int(largeur) + 60))
 
 
 def largeur_cm(img: Optional[bytes], maxi: float = 17.0) -> float:
