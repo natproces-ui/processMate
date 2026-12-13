@@ -11,6 +11,7 @@ seule passe avant l'écriture. Une figure qui n'a pas pu être dessinée laisse 
 """
 from __future__ import annotations
 
+import re
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
 from manager.tool_references import norm
@@ -111,7 +112,8 @@ def _ecrire(d, sfd: SFDDocument, faits: Optional[Faits], r: Rapport, scope_label
     statut = STATUTS.get((m.statut or "").lower(), "Brouillon" if (m.statut or "").lower() == "draft" else m.statut)
 
     d.cover("Spécification fonctionnelle détaillée", [(k, v) for k, v in [
-        ("Version", m.version), ("Date", m.date), ("Statut", statut), ("Client", m.client), ("Auteurs", _join(m.auteurs)),
+        ("Procédures sources", str(len(faits.procedures)) if faits is not None and faits.procedures else ""), ("Version", m.version), ("Date", m.date), ("Statut", statut), ("Client", m.client),
+        ("Auteurs", _join(m.auteurs)), ("Points à trancher", str(len(points)) if points else ""),
     ] if v], note="Établi à partir des procédures formalisées dans ProcessMate et de la fiche de l'applicatif. "
                   "Chaque élément proposé au-delà de ces sources est signalé et repris dans les points à trancher.")
     d.toc()
@@ -157,7 +159,7 @@ def _ecrire(d, sfd: SFDDocument, faits: Optional[Faits], r: Rapport, scope_label
             parts = [x for x in figs.get("participation") or [] if x]
             if parts and len(parts) == len(figs["participation"]):
                 d.para(f"Pour chaque procédure, toutes ses étapes dans l'ordre du déroulé ; celles réalisées dans {app} "
-                       "sont marquées. Les procédures où l'applicatif pèse le plus viennent en premier.", after=6)
+                       "sont marquées. Les procédures où l'applicatif pèse le plus viennent en premier.", after=6, keep=True)
                 for i, png in enumerate(parts):
                     d.figure(png, f"Place de {app} dans les procédures sources" + (" (suite)" if i else ""),
                              max_width_cm=F.largeur_cm(png), max_height_cm=22)
@@ -187,7 +189,7 @@ def _ecrire(d, sfd: SFDDocument, faits: Optional[Faits], r: Rapport, scope_label
     P.h1("Points à trancher en atelier")
     if points:
         d.para("Ce que les sources ne disent pas, ou que ce document propose au-delà d'elles. Chaque point est à confirmer "
-               "ou à corriger avec les métiers ; il disparaît de cette liste une fois la fiche ou la procédure complétée.", after=8)
+               "ou à corriger avec les métiers ; il disparaît de cette liste une fois la fiche ou la procédure complétée.", after=8, keep=True)
         d.table(["N°", "Sujet", "Point", "Procédure ou élément"],
                 [[str(i), p.partie, p.texte, p.source] for i, p in enumerate(points, start=1)], [1, 2.8, 9, 4.2], num_cols=[0], size=8.5)
     else:
@@ -288,7 +290,7 @@ def _ecrire(d, sfd: SFDDocument, faits: Optional[Faits], r: Rapport, scope_label
             for s in ui:
                 d.h3(f"{s.id} {s.nom_ecran}" + (" (proposé)" if s.origine == "proposé" else ""))
                 if s.description:
-                    d.para(s.description)
+                    d.para(s.description, keep=True)
                 if s.acteur:
                     d.muted(f"Utilisé par : {acteurs.get(s.acteur, s.acteur)}")
                 if (figs.get("maquettes") or {}).get(s.id):
@@ -335,7 +337,7 @@ def _ecrire(d, sfd: SFDDocument, faits: Optional[Faits], r: Rapport, scope_label
     if faits is not None and faits.procedures:
         P.h1("Traçabilité")
         d.para(f"Pour chaque procédure, les étapes réalisées avec {faits.applicatif} et les fonctions de ce document "
-               "qui les reprennent. Une étape sans fonction figure dans les points à trancher.", after=8)
+               "qui les reprennent. Une étape sans fonction figure dans les points à trancher.", after=8, keep=True)
         cov = couverture(sfd, faits)
         lignes, vues = [], set()
         for p in sorted(faits.procedures, key=lambda p: norm(p.titre)):
@@ -357,7 +359,7 @@ def _ecrire(d, sfd: SFDDocument, faits: Optional[Faits], r: Rapport, scope_label
         for sch in sfd.schemas_conceptuels:
             P.h2(sch.titre)
             if sch.description:
-                d.para(sch.description)
+                d.para(sch.description, keep=True)
             png = (figs.get("schemas") or {}).get(sch.id)
             larg = F.largeur_cm(png) if png else 16
             png = png or schema_png(sch)
@@ -374,7 +376,10 @@ def _ecrire(d, sfd: SFDDocument, faits: Optional[Faits], r: Rapport, scope_label
 def _rendre(factory: Callable, sfd: SFDDocument, scope_label: str, faits: Optional[Faits], rapport: Optional[Rapport]) -> bytes:
     if rapport is None:
         sfd, rapport = controler(sfd, faits)
-    d = factory(sfd.meta.nom_projet, scope_label, header_label=sfd.meta.nom_projet, grille=True)
+    # page de garde : le genre du document est déjà au-dessus du titre, qui garde le nom de l'applicatif ou du projet
+    titre = re.sub(r"(?i)^sp[ée]cification fonctionnelle (d[ée]taill[ée]e )?(de |du |des |d')?\s*", "", sfd.meta.nom_projet or "").strip()
+    d = factory(titre or sfd.meta.nom_projet, scope_label, header_label=sfd.meta.nom_projet, grille=True,
+                part_breaks=False)   # parties enchaînées : pas de page à moitié vide après une partie courte
     _ecrire(d, sfd, faits, rapport, scope_label, dessiner(sfd, faits))
     return d.bytes()
 

@@ -79,7 +79,8 @@ def _borders(table, color=LIGNE, inside_v=False, outer=True):
     tblPr.append(b)
 
 
-GRILLE, ENTETE = "8C8C8C", "D9D9D9"   # style grille : traits moyens, en-tête et libellés sur fond gris (validé sur la fiche CIH)
+GRILLE, TEINTE = "A9C6CC", "E4F2F4"   # grille des livrables : traits pétrole clair, en-tête pétrole, libellés sur teinte pétrole
+# (le gris de fond reste réservé aux fiches procédure au format CIH, qui ont leur propre modèle)
 
 
 def _grille(table, color=GRILLE):
@@ -197,28 +198,42 @@ class ProDoc:
 
     # page de garde : le genre du document en petit, le titre en grand, les faits dans un tableau sobre
     def cover(self, kicker: str, facts: Sequence[tuple[str, str]] = (), note: str = ""):
+        """Page de garde : filet pétrole en tête de page, le genre du document, le titre en grand, puis la fiche
+        d'identification du document en grille et, en bas, l'avertissement sur les sources."""
         d = self.doc
-        for _ in range(6):
-            d.add_paragraph()
-        p = d.add_paragraph(); p.paragraph_format.space_after = Pt(6)
-        r = p.add_run(kicker); r.font.size = Pt(11); r.font.color.rgb = rgb(PETROLE); r.font.bold = True
-        p = d.add_paragraph(); p.paragraph_format.space_after = Pt(6); p.paragraph_format.line_spacing = 1.05
-        r = p.add_run(self.title); r.font.size = Pt(30); r.font.bold = True; r.font.color.rgb = rgb(ENCRE); _font(r, TITRE)
+        top = d.add_paragraph(); top.paragraph_format.space_after = Pt(0); _para_border_bottom(top, PETROLE, 36)
+        for _ in range(5):
+            d.add_paragraph().paragraph_format.space_after = Pt(6)
+        p = d.add_paragraph(); p.paragraph_format.space_after = Pt(10)
+        r = p.add_run(kicker); r.font.size = Pt(12); r.font.color.rgb = rgb(PETROLE); r.font.bold = True
+        p = d.add_paragraph(); p.paragraph_format.space_after = Pt(10); p.paragraph_format.line_spacing = 1.0
+        r = p.add_run(self.title); r.font.size = Pt(32); r.font.bold = True; r.font.color.rgb = rgb(ENCRE); _font(r, TITRE)
         if self.subtitle:
-            p = d.add_paragraph(); r = p.add_run(self.subtitle); r.font.size = Pt(13); r.font.color.rgb = rgb(GRIS)
-        bar = d.add_paragraph(); bar.paragraph_format.space_after = Pt(18); _para_border_bottom(bar, PETROLE, 12)
+            p = d.add_paragraph(); p.paragraph_format.space_after = Pt(0)
+            r = p.add_run(self.subtitle); r.font.size = Pt(14); r.font.color.rgb = rgb(GRIS)
+        bar = d.add_paragraph(); bar.paragraph_format.space_after = Pt(40); _para_border_bottom(bar, PETROLE, 12)
+        facts = [(k, v) for k, v in facts if v]
         if facts:
-            t = d.add_table(rows=0, cols=2)
-            t.alignment = WD_TABLE_ALIGNMENT.LEFT
-            _borders(t, LIGNE, outer=False); _cell_margins(t, 80, 80, 0, 120)
+            p = d.add_paragraph(); p.paragraph_format.space_after = Pt(6)
+            r = p.add_run("Identification du document"); r.font.size = Pt(10.5); r.font.bold = True; r.font.color.rgb = rgb(ENCRE)
+            t = d.add_table(rows=0, cols=2); t.alignment = WD_TABLE_ALIGNMENT.LEFT
+            _grille(t); _cell_margins(t, 85, 85, 115, 115)
             for k, v in facts:
-                c = t.add_row().cells
-                c[0].width, c[1].width = Cm(4.5), Cm(12)
-                c[0].text = ""; rr = c[0].paragraphs[0].add_run(k); rr.font.size = Pt(9.5); rr.font.color.rgb = rgb(GRIS)
-                c[1].text = ""; rr = c[1].paragraphs[0].add_run(v); rr.font.size = Pt(10.5); rr.font.color.rgb = rgb(ENCRE)
+                row = t.add_row(); _cant_split(row); c = row.cells
+                c[0].width, c[1].width = Cm(4.6), Cm(12.4)
+                _shade(c[0], TEINTE)
+                c[0].text = ""; rr = c[0].paragraphs[0].add_run(k); rr.font.size = Pt(9.5); rr.font.bold = True; rr.font.color.rgb = rgb(ENCRE)
+                c[1].text = ""; rr = c[1].paragraphs[0].add_run(v); rr.font.size = Pt(10); rr.font.color.rgb = rgb(ENCRE)
+                for cc in c:
+                    cc.paragraphs[0].paragraph_format.space_after = Pt(0)
         if note:
-            d.add_paragraph()
-            p = d.add_paragraph(); r = p.add_run(note); r.font.size = Pt(9); r.font.color.rgb = rgb(GRIS)
+            d.add_paragraph().paragraph_format.space_after = Pt(18)
+            p = d.add_paragraph()
+            r = p.add_run(note); r.font.size = Pt(9.5); r.font.color.rgb = rgb(GRIS)
+            pPr = p._p.get_or_add_pPr(); bdr = OxmlElement("w:pBdr")
+            b = OxmlElement("w:left"); b.set(qn("w:val"), "single"); b.set(qn("w:sz"), "18"); b.set(qn("w:space"), "8"); b.set(qn("w:color"), PETROLE)
+            bdr.append(b); pPr.append(bdr)
+            p.paragraph_format.left_indent = Cm(0.35)
         self.page_break()
 
     def masthead(self, kicker: str, facts: Sequence[tuple[str, str]] = ()):
@@ -270,8 +285,9 @@ class ProDoc:
     def h3(self, text: str):
         return self.doc.add_paragraph(text, style="Heading 3")
 
-    def para(self, text: str, size: float = 10, color: str = ENCRE, italic=False, bold=False, after: float = 5):
-        p = self.doc.add_paragraph(); p.paragraph_format.space_after = Pt(after)
+    def para(self, text: str, size: float = 10, color: str = ENCRE, italic=False, bold=False, after: float = 5, keep: bool = False):
+        """keep : le paragraphe introduit le tableau ou la figure qui suit et ne reste pas seul en bas de page."""
+        p = self.doc.add_paragraph(); p.paragraph_format.space_after = Pt(after); p.paragraph_format.keep_with_next = keep
         r = p.add_run(text); r.font.size = Pt(size); r.font.color.rgb = rgb(color); r.font.italic = italic; r.font.bold = bold
         return p
 
@@ -331,7 +347,7 @@ class ProDoc:
             return None
         t = self.doc.add_table(rows=0, cols=2); t.alignment = WD_TABLE_ALIGNMENT.LEFT
         if self.grille:
-            _grille(t); _cell_margins(t, 60, 60, 100, 100)
+            _grille(t); _cell_margins(t, 85, 85, 115, 115)
         else:
             _borders(t, LIGNE, outer=False); _cell_margins(t, 50, 50, 0, 120)
         for i, (k, v) in enumerate(pairs):
@@ -339,7 +355,7 @@ class ProDoc:
             c[0].width, c[1].width = Cm(label_cm), Cm(17 - label_cm)
             c[0].text = ""; r = c[0].paragraphs[0].add_run(k)
             if self.grille:
-                _shade(c[0], ENTETE); r.font.size = Pt(9.5); r.font.bold = True; r.font.color.rgb = rgb(ENCRE)
+                _shade(c[0], TEINTE); r.font.size = Pt(9.5); r.font.bold = True; r.font.color.rgb = rgb(ENCRE)
             else:
                 r.font.size = Pt(9); r.font.color.rgb = rgb(GRIS)
             c[1].text = ""
@@ -360,20 +376,20 @@ class ProDoc:
         t.autofit = False
         if self.grille:
             size = max(size, 9.5)
-            _grille(t); _cell_margins(t, 70, 70, 100, 100)
+            _grille(t); _cell_margins(t, 85, 85, 115, 115)
         else:
             _borders(t, LIGNE, outer=False); _cell_margins(t)
         hdr = t.rows[0]; _repeat_header(hdr); _cant_split(hdr)
         for i, h in enumerate(headers):
             c = hdr.cells[i]
             if self.grille:
-                c.vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT.CENTER; _shade(c, ENTETE)
+                c.vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT.CENTER; _shade(c, PETROLE)
             else:
                 c.vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT.BOTTOM; _cell_bottom(c, PETROLE, 12)
             c.text = ""; p = c.paragraphs[0]; p.paragraph_format.space_after = Pt(0)
             if i in num_cols:
                 p.alignment = WD_ALIGN_PARAGRAPH.RIGHT
-            r = p.add_run(str(h)); r.font.size = Pt(size); r.font.bold = True; r.font.color.rgb = rgb(ENCRE)
+            r = p.add_run(str(h)); r.font.size = Pt(size); r.font.bold = True; r.font.color.rgb = rgb("FFFFFF" if self.grille else ENCRE)
         for n, row in enumerate(rows):
             tr = t.add_row(); _cant_split(tr)
             for i, v in enumerate(row):

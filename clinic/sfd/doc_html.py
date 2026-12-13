@@ -43,15 +43,22 @@ table.t th{{text-align:left;font-weight:bold;padding:6px 8px;border-bottom:2px s
 table.t td{{padding:6px 8px;border-bottom:1px solid {LIGNE};vertical-align:top}}
 table.t td.n,table.t th.n{{text-align:right}}table.t td.b{{font-weight:bold}}
 table.t .k{{color:{GRIS}}}
-table.g td,table.g th{{border:1px solid #8C8C8C;padding:7px 9px}}
-table.g th{{background:#D9D9D9;vertical-align:middle}}
-table.kv.g td:first-child{{background:#D9D9D9;color:{ENCRE};font-weight:bold;font-size:13px}}
 table.kv{{border-collapse:collapse;width:100%;margin:0 0 12px}}
 table.kv td{{padding:5px 12px 5px 0;border-bottom:1px solid {LIGNE};vertical-align:top}}
 table.kv td:first-child{{color:{GRIS};font-size:12.5px;width:28%}}
 figure{{margin:8px 0 18px;text-align:center}}figure img{{max-width:100%;height:auto}}
 figcaption{{font-size:12.5px;color:{GRIS};margin-top:4px}}figcaption b{{color:{ENCRE}}}
 .foot{{margin-top:48px;padding-top:8px;border-top:1px solid {LIGNE};color:{GRIS};font-size:12px}}
+table.t.g td,table.t.g th,table.kv.g td{{border:1px solid #A9C6CC;padding:8px 11px;line-height:1.45}}
+table.t.g th{{background:{PETROLE};color:#fff;vertical-align:middle;border-color:{PETROLE}}}
+table.kv.g td:first-child{{background:#E4F2F4;color:{ENCRE};font-weight:bold;font-size:13px;width:24%}}
+table.kv.g{{margin-bottom:16px}}
+.cover{{border-top:6px solid {PETROLE};border-bottom:0;padding-top:56px}}
+.cover .title{{margin-bottom:10px}}.cover .subtitle{{padding-bottom:22px;border-bottom:3px solid {PETROLE};margin-bottom:30px}}
+.idt{{font-weight:bold;margin:0 0 6px}}
+table.facts.g{{width:100%;max-width:620px}}table.facts.g td{{border:1px solid #A9C6CC;padding:8px 11px}}
+table.facts.g td:first-child{{background:#E4F2F4;color:{ENCRE};font-weight:bold;width:34%}}
+.cover .note{{border-left:4px solid {PETROLE};padding-left:12px;margin-top:26px}}
 @media (max-width:640px){{
  .doc{{padding:20px 14px 48px}}.title{{font-size:25px}}h1{{font-size:19px;margin-top:32px}}
  .fig{{padding-right:14px;margin-right:14px}}.fig b{{font-size:24px}}
@@ -89,7 +96,7 @@ class HtmlDoc:
         rows = "".join(f"<tr><td>{_e(k)}</td><td>{_e(v)}</td></tr>" for k, v in facts if v)
         self.parts.append(f'<div class="cover"><p class="kicker">{_e(kicker)}</p><p class="title">{_e(self.title)}</p>'
                           + (f'<p class="subtitle">{_e(self.subtitle)}</p>' if self.subtitle else "")
-                          + (f'<table class="facts">{rows}</table>' if rows else "")
+                          + (f'<p class="idt">Identification du document</p><table class="facts{self.g}">{rows}</table>' if rows else "")
                           + (f'<p class="note">{_e(note)}</p>' if note else "") + "</div>")
 
     def toc(self, title: str = "Sommaire"):
@@ -106,7 +113,7 @@ class HtmlDoc:
     def h3(self, text: str):
         self.parts.append(f"<h3>{_e(text)}</h3>")
 
-    def para(self, text: str, size: float = 10, color: str = "", italic=False, bold=False, after: float = 5):
+    def para(self, text: str, size: float = 10, color: str = "", italic=False, bold=False, after: float = 5, keep: bool = False):
         style = ("font-style:italic;" if italic else "") + ("font-weight:bold;" if bold else "")
         self.parts.append(f'<p{f" style={chr(34)}{style}{chr(34)}" if style else ""}>{_lines(text)}</p>')
 

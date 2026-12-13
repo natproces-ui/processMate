@@ -248,8 +248,11 @@ def _consignes_passe2(app: str, ecrans: List[str]) -> str:
 (rappelées plus bas ; ne les modifie pas, cite-les par leurs identifiants).
 - Contexte : l'organisation et l'objet du document, en quelques phrases ; objectifs métier.
 - Périmètre : ce qui est inclus et exclu, hypothèses, contraintes (réglementaires, organisationnelles) des sources.
-- Cas d'utilisation : un cas par famille d'opérations de l'applicatif (les produits ou opérations que la fiche et
-  les procédures distinguent). Déroulé nominal complet, autant d'étapes que nécessaire, chaque étape avec l'écran
+- Cas d'utilisation : un cas par objectif qu'un acteur atteint avec l'applicatif, tel que les étapes le montrent.
+  Font des cas distincts : un acteur différent, un déclenchement différent (saisie par un agent, traitement
+  automatique), une famille d'opérations différente, un traitement de suite (contrôle, validation, rejet, retour,
+  correction, consultation). Ne regroupe pas tout dans un seul cas : autant de cas que les étapes en justifient,
+  chacun rattaché à ses étapes sources. Déroulé nominal complet, autant d'étapes que nécessaire, chaque étape avec l'écran
   utilisé (nom exact) et l'étape source. Variantes et cas d'erreur avec leur condition.
 - Écrans de la fiche : {liste}. Ne les redécris pas. Si des étapes se font sur un écran absent de cette liste,
   propose cet écran dans ecrans_proposes, avec ses champs et les étapes concernées.
