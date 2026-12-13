@@ -229,11 +229,7 @@ class ProDoc:
         if note:
             d.add_paragraph().paragraph_format.space_after = Pt(18)
             p = d.add_paragraph()
-            r = p.add_run(note); r.font.size = Pt(9.5); r.font.color.rgb = rgb(GRIS)
-            pPr = p._p.get_or_add_pPr(); bdr = OxmlElement("w:pBdr")
-            b = OxmlElement("w:left"); b.set(qn("w:val"), "single"); b.set(qn("w:sz"), "18"); b.set(qn("w:space"), "8"); b.set(qn("w:color"), PETROLE)
-            bdr.append(b); pPr.append(bdr)
-            p.paragraph_format.left_indent = Cm(0.35)
+            r = p.add_run(note); r.font.size = Pt(9); r.font.color.rgb = rgb(GRIS)
         self.page_break()
 
     def masthead(self, kicker: str, facts: Sequence[tuple[str, str]] = ()):
@@ -300,12 +296,9 @@ class ProDoc:
             r = p.add_run(it); r.font.size = Pt(10)
 
     def callout(self, text: str, fill: str = FOND_DOUX, color: str = ENCRE):
-        """Encadré : un filet pétrole à gauche, pas d'aplat."""
-        p = self.para(text, 10, color)
-        pPr = p._p.get_or_add_pPr(); bdr = OxmlElement("w:pBdr")
-        b = OxmlElement("w:left"); b.set(qn("w:val"), "single"); b.set(qn("w:sz"), "18"); b.set(qn("w:space"), "8"); b.set(qn("w:color"), PETROLE)
-        bdr.append(b); pPr.append(bdr)
-        p.paragraph_format.left_indent = Cm(0.3)
+        """Chapô : le paragraphe qui ouvre une partie, un peu plus grand que le texte. Ni trait ni aplat."""
+        p = self.para(text, 11, color, after=10)
+        p.paragraph_format.line_spacing = 1.3
         return p
 
     def key_figures(self, figures: Sequence[tuple[str, str]]):

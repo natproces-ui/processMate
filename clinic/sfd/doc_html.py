@@ -33,7 +33,7 @@ h1{{font-size:22px;margin:44px 0 14px;padding-bottom:6px;border-bottom:2px solid
 h2{{font-size:17px;margin:28px 0 8px}}h3{{font-size:14.5px;margin:20px 0 6px}}
 p{{margin:0 0 8px}}.muted{{color:{GRIS};font-size:13px}}
 ul{{margin:0 0 10px;padding-left:22px}}li{{margin-bottom:3px}}
-.callout{{border-left:4px solid {PETROLE};padding:4px 0 4px 14px;margin:0 0 14px}}
+.callout{{font-size:15.5px;line-height:1.55;margin:0 0 16px}}
 .figs{{display:flex;flex-wrap:wrap;margin:6px 0 18px}}
 .fig{{padding:4px 22px 4px 0;margin-right:22px;border-right:1px solid {LIGNE}}}.fig:last-child{{border-right:0}}
 .fig b{{display:block;font-size:30px;font-weight:normal;line-height:1.1}}.fig span{{color:{GRIS};font-size:12.5px}}
@@ -58,7 +58,7 @@ table.kv.g{{margin-bottom:16px}}
 .idt{{font-weight:bold;margin:0 0 6px}}
 table.facts.g{{width:100%;max-width:620px}}table.facts.g td{{border:1px solid #A9C6CC;padding:8px 11px}}
 table.facts.g td:first-child{{background:#E4F2F4;color:{ENCRE};font-weight:bold;width:34%}}
-.cover .note{{border-left:4px solid {PETROLE};padding-left:12px;margin-top:26px}}
+.cover .note{{margin-top:26px}}
 @media (max-width:640px){{
  .doc{{padding:20px 14px 48px}}.title{{font-size:25px}}h1{{font-size:19px;margin-top:32px}}
  .fig{{padding-right:14px;margin-right:14px}}.fig b{{font-size:24px}}

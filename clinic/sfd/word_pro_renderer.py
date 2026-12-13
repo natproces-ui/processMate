@@ -37,6 +37,10 @@ def _join(items: Sequence[str]) -> str:
     return ", ".join(i for i in items if i)
 
 
+def _mot(n: int, sing: str, plur: str = "") -> str:
+    return sing if n <= 1 else (plur or sing + "s")
+
+
 def _pl(n: int, mot: str) -> str:
     return f"{n} {mot}{'s' if n > 1 else ''}"
 
@@ -125,12 +129,12 @@ def _ecrire(d, sfd: SFDDocument, faits: Optional[Faits], r: Rapport, scope_label
         d.callout(sfd.contexte.contexte_projet)
     figures = []
     if faits is not None:
-        figures.append((str(len(faits.procedures)), "procédures sources"))
+        figures.append((str(len(faits.procedures)), _mot(len(faits.procedures), "procédure source", "procédures sources")))
         if r.couverture is not None:
             figures.append((f"{r.couverture} %", "des étapes couvertes"))
-    figures += [(str(nb_f), "fonctions"), (str(len(sfd.cas_utilisation)), "cas d'utilisation"),
-                (str(len(ui)), "écrans"), (str(len(sfd.regles_gestion)), "règles"), (str(len(ext)), "échanges"),
-                (str(len(points)), "points à trancher")]
+    figures += [(str(nb_f), _mot(nb_f, "fonction")), (str(len(sfd.cas_utilisation)), "cas d'utilisation"),
+                (str(len(ui)), _mot(len(ui), "écran")), (str(len(sfd.regles_gestion)), _mot(len(sfd.regles_gestion), "règle")),
+                (str(len(ext)), _mot(len(ext), "échange")), (str(len(points)), _mot(len(points), "point à trancher", "points à trancher"))]
     d.key_figures(figures[:4]); d.key_figures(figures[4:])
     if faits is not None and r.etapes_total:
         d.para(f"{faits.applicatif} intervient dans {_pl(r.etapes_total, 'étape')} de {_pl(len(faits.procedures), 'procédure')}. "

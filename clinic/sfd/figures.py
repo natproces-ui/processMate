@@ -257,7 +257,9 @@ def contexte(sfd, app: str) -> Optional[Page]:
         groupes[ss.pop() if len(ss) == 1 else "deux sens"].append((nom, xs))
 
     systemes = {norm(n) for n in voisins}
-    personnes = [a for a in sfd.acteurs if norm(a.nom) not in systemes]
+    # l'applicatif lui-même (« Système BO Main ») n'est pas un de ses utilisateurs
+    soi = lambda n: norm(n) == norm(app) or (re.match(r"(?i)syst[eè]me\b", n or "") and norm(n).endswith(norm(app)))
+    personnes = [a for a in sfd.acteurs if norm(a.nom) not in systemes and not soi(a.nom)]
     k, cols, wl = 0, {}, []
     for g in groupes:
         h = []
@@ -278,7 +280,8 @@ def contexte(sfd, app: str) -> Optional[Page]:
                    for i, a in enumerate(personnes))
     wl += [dict(a=f"a{i}", sa="b", b="app", sb="t", color=LIGNE, width=1, curve="v") for i in range(len(personnes))]
     nb_f = sum(len(m.fonctions) for m in sfd.modules)
-    sous_titre = ", ".join(t for t in [f"{len(sfd.modules)} modules" if sfd.modules else "", f"{nb_f} fonctions" if nb_f else ""] if t)
+    pl = lambda n, mot: f"{n} {mot}{'s' if n > 1 else ''}"
+    sous_titre = ", ".join(t for t in [pl(len(sfd.modules), "module") if sfd.modules else "", pl(nb_f, "fonction") if nb_f else ""] if t)
     gauche = f'<div class="col"><div class="colh">Envoient à {e(app)}</div>{cols["entrant"]}</div>' if cols["entrant"] else "<div></div>"
     droite = f'<div class="col"><div class="colh">Reçoivent de {e(app)}</div>{cols["sortant"]}</div>' if cols["sortant"] else "<div></div>"
     n_inc, n_bas = len(inconnus), len(groupes["deux sens"])
@@ -317,14 +320,14 @@ def carte_fonctionnelle(sfd) -> Optional[Page]:
     par_ligne = min(len(mods), 3)
     cols = []
     for m in mods:
-        fs = "".join(f'<div class="fn{" crit" if (f.priorite or "").lower().startswith("crit") else ""}{" prop" if f.origine == "proposé" else ""}">'
-                     f'<span class="id fid">{e(f.id)}</span>{e(f.nom)}</div>' for f in m.fonctions)
+        # priorité critique écrite en toutes lettres sur la ligne de l'identifiant (pas de trait de couleur)
+        fs = "".join(f'<div class="fn{" prop" if f.origine == "proposé" else ""}"><div class="fl"><span class="id">{e(f.id)}</span>'
+                     + ('<span class="pr">Critique</span>' if (f.priorite or "").lower().startswith("crit") else "")
+                     + f'</div>{e(f.nom)}</div>' for f in m.fonctions)
         cols.append(f'<div class="mod"><div class="mh"><span class="id fid">{e(m.id)}</span><div class="mn">{e(m.nom)}</div>'
                     f'<div class="muted mc">{len(m.fonctions)} fonction{"s" if len(m.fonctions) > 1 else ""}</div></div>{fs}</div>')
-    crit = any((f.priorite or "").lower().startswith("crit") for m in mods for f in m.fonctions)
     prop = any(f.origine == "proposé" for m in mods for f in m.fonctions)
-    leg = "".join([f'<span><i class="lg crit"></i>Fonction de priorité critique</span>' if crit else "",
-                   f'<span><i class="lg prop"></i>Fonction proposée, à confirmer en atelier</span>' if prop else ""])
+    leg = "".join([f'<span><i class="lg prop"></i>Fonction proposée, à confirmer en atelier</span>' if prop else ""])
     css = f"""
 .map{{display:grid;grid-template-columns:repeat({par_ligne},256px);gap:14px;align-items:start}}
 .mod{{border:1.4px solid {ENCRE};border-radius:6px;padding:10px;display:flex;flex-direction:column;gap:7px}}
@@ -332,9 +335,10 @@ def carte_fonctionnelle(sfd) -> Optional[Page]:
 .mn{{font-weight:bold;font-size:14px;margin-top:2px}}.mc{{font-size:12px;margin-top:2px}}
 .fid{{display:block;font-size:11.5px}}
 .fn{{border:1px solid {LIGNE};border-radius:4px;padding:6px 8px;font-size:12.5px;line-height:1.3}}
-.fn.crit{{border-left:4px solid {PETROLE}}}.fn.prop{{border-style:dashed}}
+.fn.prop{{border-style:dashed}}
+.fl{{display:flex;justify-content:space-between;font-size:11.5px}}.pr{{color:{PETROLE};font-weight:bold}}
 i.lg{{display:inline-block;width:22px;height:14px;border:1px solid {LIGNE};border-radius:3px}}
-i.lg.crit{{border-left:4px solid {PETROLE}}}i.lg.prop{{border-style:dashed}}
+i.lg.prop{{border-style:dashed}}
 """
     return page(f'<div class="fig"><div class="map">{"".join(cols)}</div>{f"<div class=leg>{leg}</div>" if leg else ""}</div>', css)
 
