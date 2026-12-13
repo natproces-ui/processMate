@@ -146,14 +146,27 @@ def _ecrire(d, sfd: SFDDocument, faits: Optional[Faits], r: Rapport, scope_label
         if png:
             d.figure(png, f"Applicatifs avec lesquels {app} échange (détail en partie Interfaces)", max_width_cm=12, max_height_cm=10)
 
-    # Contexte
+    # Partie « Cadre » : tout ce qui situe l'applicatif, en sections d'une même partie
+    per = sfd.perimetre
+    a_perimetre = per.inclus or per.exclus or per.hypotheses or per.contraintes_generales
     if (sfd.contexte.presentation_client or sfd.contexte.objectifs_metier or sfd.documents_reference or m.historique_revisions
-            or (faits is not None and faits.procedures)):
-        P.h1("Contexte et objectifs")
+            or (faits is not None and faits.procedures) or a_perimetre or sfd.acteurs):
+        P.h1("Cadre")
         if sfd.contexte.presentation_client:
             P.h2("Organisation concernée"); d.para(sfd.contexte.presentation_client)
         if sfd.contexte.objectifs_metier:
             P.h2("Objectifs métier"); d.bullets(sfd.contexte.objectifs_metier)
+        if a_perimetre:
+            P.h2("Périmètre")
+            for titre, items in (("Dans le périmètre", per.inclus), ("Hors périmètre", per.exclus),
+                                 ("Hypothèses", per.hypotheses), ("Contraintes", per.contraintes_generales)):
+                if items:
+                    d.h3(titre); d.bullets(items)
+        if sfd.acteurs:
+            P.h2("Acteurs")
+            d.table(["Réf.", "Acteur", "Type", "Rôle", "Description"],
+                    [[a.id, a.nom, a.type.capitalize() if a.type else "", a.role, a.description] for a in sfd.acteurs],
+                    [1.9, 3.3, 1.8, 4, 6])
         if faits is not None and faits.procedures:
             P.h2("Procédures sources")
             parts = [x for x in figs.get("participation") or [] if x]
@@ -176,15 +189,6 @@ def _ecrire(d, sfd: SFDDocument, faits: Optional[Faits], r: Rapport, scope_label
             d.table(["Version", "Date", "Auteur", "Modification"],
                     [[h.version, h.date, h.auteur, h.description] for h in m.historique_revisions], [1.8, 2.5, 3.5, 9.2])
 
-    # Périmètre
-    per = sfd.perimetre
-    if per.inclus or per.exclus or per.hypotheses or per.contraintes_generales:
-        P.h1("Périmètre")
-        for titre, items in (("Dans le périmètre", per.inclus), ("Hors périmètre", per.exclus),
-                             ("Hypothèses", per.hypotheses), ("Contraintes", per.contraintes_generales)):
-            if items:
-                P.h2(titre); d.bullets(items)
-
     # Points à trancher
     P.h1("Points à trancher en atelier")
     if points:
@@ -194,13 +198,6 @@ def _ecrire(d, sfd: SFDDocument, faits: Optional[Faits], r: Rapport, scope_label
                 [[str(i), p.partie, p.texte, p.source] for i, p in enumerate(points, start=1)], [1, 2.8, 9, 4.2], num_cols=[0], size=8.5)
     else:
         d.muted("Aucun point en suspens : tout ce document est tiré des sources.")
-
-    # Acteurs
-    if sfd.acteurs:
-        P.h1("Acteurs")
-        d.table(["Réf.", "Acteur", "Type", "Rôle", "Description"],
-                [[a.id, a.nom, a.type.capitalize() if a.type else "", a.role, a.description] for a in sfd.acteurs],
-                [1.9, 3.3, 1.8, 4, 6])
 
     # Cas d'utilisation
     if sfd.cas_utilisation:
@@ -228,8 +225,11 @@ def _ecrire(d, sfd: SFDDocument, faits: Optional[Faits], r: Rapport, scope_label
                 d.h3("Cas d'erreur"); d.bullets(uc.flux_erreur)
 
     # Modules et fonctions
+    # Partie « Fonctions et règles de gestion » : les modules, puis les règles en section
+    if sfd.modules or sfd.regles_gestion:
+        P.h1("Fonctions et règles de gestion" if sfd.modules and sfd.regles_gestion else
+             "Modules et fonctions" if sfd.modules else "Règles de gestion")
     if sfd.modules:
-        P.h1("Modules et fonctions")
         if figs.get("carte"):
             d.figure(figs["carte"], f"Carte fonctionnelle de {app} par module", max_width_cm=F.largeur_cm(figs["carte"]), max_height_cm=22)
         elif nb_f > 2:
@@ -252,7 +252,8 @@ def _ecrire(d, sfd: SFDDocument, faits: Optional[Faits], r: Rapport, scope_label
 
     # Règles de gestion
     if sfd.regles_gestion:
-        P.h1("Règles de gestion")
+        if sfd.modules:
+            P.h2("Règles de gestion")
         if any(x.sources or x.origine for x in sfd.regles_gestion):
             d.table(["Réf.", "Règle", "Nature", "Fonctions", "Source"],
                     [[x.id, x.description, TYPES_RG.get((x.type or "").lower(), x.type), _join(x.fonctions_concernees),
@@ -378,8 +379,8 @@ def _rendre(factory: Callable, sfd: SFDDocument, scope_label: str, faits: Option
         sfd, rapport = controler(sfd, faits)
     # page de garde : le genre du document est déjà au-dessus du titre, qui garde le nom de l'applicatif ou du projet
     titre = re.sub(r"(?i)^sp[ée]cification fonctionnelle (d[ée]taill[ée]e )?(de |du |des |d')?\s*", "", sfd.meta.nom_projet or "").strip()
-    d = factory(titre or sfd.meta.nom_projet, scope_label, header_label=sfd.meta.nom_projet, grille=True,
-                part_breaks=False)   # parties enchaînées : pas de page à moitié vide après une partie courte
+    d = factory(titre or sfd.meta.nom_projet, scope_label, header_label=sfd.meta.nom_projet, grille=True)
+    # chaque partie commence sa page ; ses sections s'enchaînent
     _ecrire(d, sfd, faits, rapport, scope_label, dessiner(sfd, faits))
     return d.bytes()
 

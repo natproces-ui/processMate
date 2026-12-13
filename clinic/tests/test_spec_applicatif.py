@@ -69,7 +69,7 @@ def test_word_a_la_charte():
     assert "Client" not in cells  # rubriques vides absentes de la page de garde
     # schéma dessiné sur le serveur (Graphviz) ; sans le binaire, le document le dit au lieu de laisser un trou
     assert "Figure" in text or "n'a pas pu être dessiné" in text
-    assert "1. Synthèse" in text and "2. Points à trancher en atelier" in text
+    assert "1. Synthèse" in text and "2. Cadre" in text and "3. Points à trancher en atelier" in text
     assert "—" not in text
 
 
