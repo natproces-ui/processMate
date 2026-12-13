@@ -48,8 +48,7 @@ def test_prompt_applicatif_sans_invention():
     assert "AUCUNE INVENTION" in prompt and "UNIQUEMENT les écrans connus" in prompt
 
 
-def test_word_a_la_charte(monkeypatch):
-    monkeypatch.setattr(word_pro_renderer, "_mermaid_to_png", lambda code: None)  # pas d'appel réseau en test
+def test_word_a_la_charte():
     sfd = SFDDocument(**{
         "meta": {"nom_projet": "Spécification fonctionnelle de SWIFT", "statut": "draft", "date": "12/12/2026"},
         "acteurs": [{"id": "ACT001", "nom": "BOI"}],
@@ -68,7 +67,9 @@ def test_word_a_la_charte(monkeypatch):
     assert "4.1 UC001 Émettre" in text and "F001 Émettre un MT103" in text
     assert "Brouillon" in cells and "BOI" in cells and "RG001 Motif obligatoire" in cells and "Contrôle" in cells
     assert "Client" not in cells  # rubriques vides absentes de la page de garde
-    assert "Schéma non dessiné" in text
+    # schéma dessiné sur le serveur (Graphviz) ; sans le binaire, le document le dit au lieu de laisser un trou
+    assert "Figure" in text or "n'a pas pu être dessiné" in text
+    assert "1. Synthèse" in text and "2. Points à trancher en atelier" in text
     assert "—" not in text
 
 
@@ -106,3 +107,71 @@ def test_prototype_ecrans_et_cas():
     page = render_prototype(sfd, "Applicatif SWIFT")
     data = json.loads(re.search(r'<script type="application/json" id="model">(.*?)</script>', page, re.S).group(1))
     assert data["titre"] == "Spécification fonctionnelle de SWIFT" and "http" not in page.split("<script>")[0]
+
+
+def _sfd_ti():
+    return SFDDocument(**{
+        "meta": {"nom_projet": "Spécification fonctionnelle de SWIFT"},
+        "perimetre": {"hypotheses": ["Écrans à identifier pour : Virement import (PR-01, étape 1 'Saisir')", "Autre hypothèse"]},
+        "modules": [{"id": "MOD001", "nom": "Émission", "fonctions": [
+            {"id": "F001", "nom": "Émettre", "description": "Tel que décrit dans 'Virement import' étape 2.", "regles_gestion_ids": ["RG009"]}]}],
+        "regles_gestion": [{"id": "RG001", "description": "Au-delà de 100 000 MAD, cours négocié ; réponse en moins de 2 s."}],
+        "interfaces": {"interfaces_ui": [
+            {"id": "IHM001", "nom_ecran": "Messages reçus", "elements": [
+                {"nom": "Type de message", "type": "champ", "obligatoire": False},
+                {"nom": "Commentaire", "type": "champ"}]},
+            {"id": "IHM002", "nom_ecran": "Tableau de bord", "elements": []}]},
+    })
+
+
+def test_controle_signale_sans_couper():
+    from sfd.sources import faits_applicatif
+    from sfd.controle import controler, A_TRANCHER, ECART
+    f = faits_applicatif(DETAIL, [PROC])
+    assert [e.id for p in f.procedures for e in p.etapes] == ["2"]
+    sfd, r = controler(_sfd_ti(), f)
+    ui = {s.nom_ecran: s for s in sfd.interfaces.interfaces_ui}
+    champ = ui["Messages reçus"].elements[0]
+    # la fiche fait foi pour ce qu'elle renseigne : type, obligatoire, valeurs
+    assert (champ.type, champ.obligatoire, champ.options, champ.origine) == ("Liste", True, ["MT103"], "fiche")
+    # ce que la rédaction propose reste, marqué et listé
+    assert ui["Messages reçus"].elements[1].origine == "proposé" and ui["Tableau de bord"].origine == "proposé"
+    textes = [p.texte for p in r.points]
+    assert any("Commentaire" in t for t in textes) and any("Tableau de bord" in t for t in textes)
+    assert any(p.nature == ECART and "RG009" in p.texte for p in r.points)
+    # chiffres absents des procédures et de la fiche : signalés, pas retirés
+    assert any("« 2 s »" in t for t in textes) and any("« 100 000 MAD »" in t for t in textes)
+    assert "100 000 MAD" in sfd.regles_gestion[0].description
+    assert r.couverture == 100   # l'étape 2 est citée par F001
+    assert sfd.perimetre.hypotheses == ["Autre hypothèse"]
+    assert any(p.texte == "Écran à identifier : étape 1 'Saisir'" and p.source == "Virement import (PR-01)" for p in r.a_trancher)
+
+
+def test_obligatoire_non_renseigne_dans_la_fiche():
+    from sfd.sources import faits_applicatif
+    from sfd.controle import controler
+    detail = {**DETAIL, "screens": [{**DETAIL["screens"][0], "fields": [{**DETAIL["screens"][0]["fields"][0], "required": False}]}]}
+    sfd, r = controler(_sfd_ti(), faits_applicatif(detail, [PROC]))
+    # aucune case cochée dans la fiche : l'information manque, la rédaction propose, un seul point le dit
+    assert sfd.interfaces.interfaces_ui[0].elements[0].obligatoire is False
+    assert sum("caractère obligatoire" in p.texte for p in r.points) == 1
+
+
+def test_apercu_et_word_identiques():
+    from sfd.sources import faits_applicatif
+    from sfd.word_pro_renderer import render_html_pro
+    f = faits_applicatif(DETAIL, [PROC])
+    page = render_html_pro(_sfd_ti(), "Applicatif SWIFT", f)
+    doc = Document(io.BytesIO(render_docx_pro(_sfd_ti(), "Applicatif SWIFT", f)))
+    text = "\n".join(p.text for p in doc.paragraphs)
+    for titre in ("1. Synthèse", "Points à trancher en atelier", "Interfaces", "Traçabilité"):
+        assert titre in page and titre in text
+    assert 'name="viewport"' in page and "http" not in page.replace("http-equiv", "")
+
+
+def test_schemas_graphviz():
+    from sfd.diagrams import mermaid_dot
+    seq = mermaid_dot("sequenceDiagram\nparticipant A as Agence\nA->>B: Saisit\nB-->>A: Confirme")
+    assert "Agence" in seq and "1. Saisit" in seq and "2. Confirme" in seq
+    flow = mermaid_dot('flowchart TD\nA["Début"] --> B{"Montant ?"}\nB -->|"Oui"| C["Négocier"]')
+    assert "shape=diamond" in flow and 'label="Oui"' in flow and "Négocier" in flow

@@ -75,6 +75,23 @@ export interface GenerateResponse {
   procedure_count: number;
 }
 
+export interface ControlePoint {
+  nature: 'Écart' | 'À trancher' | 'Information';
+  partie: string;
+  texte: string;
+  source: string;
+}
+
+export interface Controle {
+  points: ControlePoint[];
+  etapes_total: number;
+  etapes_couvertes: number;
+  couverture: number | null;
+  champs_fiche: number;
+  champs_proposes: number;
+  sources: boolean;
+}
+
 export interface ChatRequest {
   message: string;
   chat_history?: ChatMessage[];
@@ -144,6 +161,11 @@ export const specificationsApi = {
       throw new Error((err as any).detail ?? `Erreur ${res.status}`);
     }
     return res.text();
+  },
+
+  /** Rapport de contrôle : couverture des étapes, points à trancher, écarts */
+  controle(id: string) {
+    return fetchJSON<{ success: boolean; controle: Controle }>(`${API}/${id}/controle`);
   },
 
   /** Exporter en Word — ouvre le téléchargement */

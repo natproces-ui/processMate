@@ -26,14 +26,18 @@ def _words(text: str) -> List[str]:
     return [w for w in _key(text).split() if len(w) > 2 and w not in _STOP]
 
 
+def _base(w: str) -> str:
+    return w[:-1] if len(w) > 3 and w[-1] in "sx" else w
+
+
 def _mentions(text: str, name: str) -> bool:
-    """Le texte cite-t-il ce nom ? Tous ses mots significatifs y figurent (racines de 5 lettres : émission/émettre non,
-    message/messages oui)."""
+    """Le texte cite-t-il ce nom ? Tous ses mots significatifs y figurent, entiers, au singulier ou au pluriel
+    (message/messages oui ; utilisateur/utilisation non, émission/émettre non)."""
     ws = _words(name)
     if not ws:
         return False
-    stems = {w[:5] for w in _words(text)}
-    return all(w[:5] in stems for w in ws)
+    present = {_base(w) for w in _words(text)}
+    return all(_base(w) in present for w in ws)
 
 
 def _screen_for_step(text: str, screens: List[Dict], previous: Optional[int]) -> Optional[int]:
@@ -65,8 +69,9 @@ def build_model(sfd: SFDDocument) -> Dict:
     screens = []
     for s in sfd.interfaces.interfaces_ui:
         champs = [{"nom": e.nom, "type": (e.type or "texte").lower(), "description": e.description,
-                   "obligatoire": bool(e.obligatoire), "options": _options(e)} for e in s.elements]
-        screens.append({"id": s.id, "nom": s.nom_ecran, "description": s.description,
+                   "obligatoire": bool(e.obligatoire), "options": list(e.options) or _options(e),
+                   "propose": e.origine == "proposé"} for e in s.elements]
+        screens.append({"id": s.id, "nom": s.nom_ecran, "description": s.description, "propose": s.origine == "proposé",
                         "acteur": acteurs.get(s.acteur, s.acteur), "champs": champs})
     for s in screens:
         s["regles"] = [{"id": r.id, "texte": r.description} for r in sfd.regles_gestion
@@ -114,6 +119,11 @@ aside li{margin-bottom:8px;font-size:13px}aside ul{padding-left:18px;margin:0}
 .panel{border-top:1px solid #CFCFCF;padding-top:16px;margin-top:8px}
 .facts{display:grid;grid-template-columns:150px 1fr;gap:6px 14px;margin:0 0 18px;max-width:900px}.facts dt{color:#4D4D4D}.facts dd{margin:0}
 .muted{color:#4D4D4D}
+@media (max-width:760px){
+ header{flex-wrap:wrap;padding:12px 14px}.note{margin-left:0;width:100%}
+ .wrap{flex-direction:column;height:auto}nav{width:100%;max-height:38vh;border-right:0;border-bottom:1px solid #CFCFCF}
+ main{padding:16px 14px}.cols{flex-direction:column;gap:18px}aside{width:auto}.facts{grid-template-columns:1fr}
+}
 """
 
 _JS = r"""
@@ -136,7 +146,7 @@ function input(f, i){
   else if (f.type.startsWith('affich') || f.type.startsWith('lect')) ctl = `<input id="${id}" readonly value="Calculé par l'applicatif">`;
   else if (f.type.startsWith('case') || f.type.startsWith('bool')) ctl = `<select id="${id}"${req}><option value="">Choisir</option><option>Oui</option><option>Non</option></select>`;
   else ctl = `<input id="${id}" type="text"${req}>`;
-  return `<div class="field" data-req="${f.obligatoire?1:0}"><label for="${id}">${esc(f.nom)}${f.obligatoire?'<span class="req" title="Obligatoire">*</span>':''}</label>${ctl}`
+  return `<div class="field" data-req="${f.obligatoire?1:0}"><label for="${id}">${esc(f.nom)}${f.obligatoire?'<span class="req" title="Obligatoire">*</span>':''}${f.propose?'<span class="tag" title="Absent de la fiche de l\'applicatif, à confirmer en atelier">proposé</span>':''}</label>${ctl}`
     + (f.description && f.description !== f.nom ? `<div class="hint">${esc(f.description)}</div>` : '')
     + `<div class="msg">Champ obligatoire</div></div>`;
 }
@@ -157,7 +167,7 @@ function check(f){
 function show(k){
   document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.k === k));
   const i = +k.slice(1);
-  if (k[0] === 'e') { const s = M.ecrans[i]; $('main').innerHTML = `<h2>${esc(s.nom)}</h2><p class="desc">${esc(s.description)}</p>` + screen(i); return; }
+  if (k[0] === 'e') { const s = M.ecrans[i]; $('main').innerHTML = `<h2>${esc(s.nom)}${s.propose?'<span class="tag">écran proposé, à confirmer</span>':''}</h2><p class="desc">${esc(s.description)}</p>` + screen(i); return; }
   const c = M.cas[i];
   const lines = a => a.map(esc).join('<br>');
   const facts = [['Acteur', esc(c.acteur)], ['Préconditions', lines(c.preconditions)], ['Résultat attendu', lines(c.postconditions)]].filter(x=>x[1]);

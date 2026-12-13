@@ -5,7 +5,7 @@ import {
   BookOpen, Clock, Download, Eye,
   Loader2, MessageSquare, RefreshCw, Search, Sparkles,
   Trash2, X, AlertCircle, Send,
-  Link, Paperclip, Plus,
+  Link, Paperclip, Plus, ListChecks,
 } from 'lucide-react';
 import {
   specificationsApi,
@@ -16,6 +16,7 @@ import {
   type ScopeType,
   type ChatMessage,
   type SFDTheme,
+  type Controle,
 } from '@/lib/specificationsApi';
 import { taxonomyApi, type TaxonomyFlat } from '@/lib/taxonomyApi';
 import { useProceduresStore } from '@/store/proceduresStore';
@@ -108,7 +109,8 @@ function SFDPreviewModal({ summary, onClose, onDeleted }: SFDPreviewModalProps) 
   const [chatInput, setChatInput]     = useState('');
   const [chatLoading, setChatLoading] = useState(false);
   const [chatHistory, setChatHistory] = useState<ChatMessage[]>([]);
-  const [panel, setPanel]             = useState<'preview' | 'chat'>('preview');
+  const [panel, setPanel]             = useState<'preview' | 'chat' | 'controle'>('preview');
+  const [controle, setControle]       = useState<Controle | null>(null);
   const [exporting, setExporting]     = useState(false);
   const [html, setHtml]               = useState('');
   const [htmlError, setHtmlError]     = useState('');
@@ -170,6 +172,13 @@ function SFDPreviewModal({ summary, onClose, onDeleted }: SFDPreviewModalProps) 
     return () => { alive = false; };
   }, [specId, previewKey]);
 
+  useEffect(() => {
+    if (!specId || panel !== 'controle') return;
+    let alive = true;
+    specificationsApi.controle(specId).then(r => { if (alive) setControle(r.controle); }).catch(() => {});
+    return () => { alive = false; };
+  }, [specId, panel, previewKey]);
+
   const openFullScreen = () => {
     if (!html) return;
     const url = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
@@ -225,6 +234,17 @@ function SFDPreviewModal({ summary, onClose, onDeleted }: SFDPreviewModalProps) 
                     {Math.floor(chatHistory.length / 2)}
                   </span>
                 )}
+              </button>
+              <button
+                type="button"
+                onClick={() => setPanel('controle')}
+                title="Contrôle : couverture des étapes, points à trancher, écarts"
+                className={`flex items-center gap-1.5 px-3 py-1.5 font-medium border-l border-gray-200 transition-colors ${
+                  panel === 'controle' ? 'bg-[#0B6E80]/10 text-[#0B6E80]' : 'text-gray-500 hover:text-gray-700'
+                }`}
+              >
+                <ListChecks className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Contrôle</span>
               </button>
             </div>
 
@@ -293,6 +313,8 @@ function SFDPreviewModal({ summary, onClose, onDeleted }: SFDPreviewModalProps) 
               <AlertCircle className="w-8 h-8" />
               <p className="text-sm">Impossible de charger la spécification</p>
             </div>
+          ) : panel === 'controle' ? (
+            <ControlePanel controle={controle} />
           ) : panel === 'preview' ? (
             htmlError ? (
               <div className="flex flex-col items-center justify-center h-full text-red-400 gap-2 px-6 text-center">
@@ -363,6 +385,61 @@ function SFDPreviewModal({ summary, onClose, onDeleted }: SFDPreviewModalProps) 
             </div>
           )}
         </div>
+      </div>
+    </div>
+  );
+}
+
+// ─── CONTRÔLE ────────────────────────────────────────────────────────────────
+
+function ControlePanel({ controle }: { controle: Controle | null }) {
+  if (!controle) {
+    return <div className="flex items-center justify-center h-full"><Loader2 className="w-6 h-6 animate-spin text-[#0B6E80]" /></div>;
+  }
+  const groups: { nature: string; titre: string; aide: string }[] = [
+    { nature: 'Écart', titre: 'Écarts', aide: 'Incohérences à corriger dans la spécification ou dans la fiche.' },
+    { nature: 'À trancher', titre: 'Points à trancher en atelier', aide: 'Ce que les sources ne disent pas ou que la spécification propose. Repris dans le document.' },
+    { nature: 'Information', titre: 'Informations', aide: '' },
+  ];
+  const figures = [
+    controle.couverture !== null ? [`${controle.couverture} %`, `des étapes couvertes (${controle.etapes_couvertes} sur ${controle.etapes_total})`] : null,
+    controle.champs_fiche ? [String(controle.champs_fiche), 'champs repris de la fiche'] : null,
+    [String(controle.points.filter(p => p.nature === 'À trancher').length), 'points à trancher'],
+    [String(controle.points.filter(p => p.nature === 'Écart').length), 'écarts'],
+  ].filter(Boolean) as string[][];
+  return (
+    <div className="h-full overflow-y-auto">
+      <div className="max-w-4xl mx-auto px-4 sm:px-8 py-6">
+        <div className="flex flex-wrap gap-x-8 gap-y-3 pb-5 border-b border-gray-200">
+          {figures.map(([v, l]) => (
+            <div key={l}><p className="text-2xl text-gray-900">{v}</p><p className="text-xs text-gray-600">{l}</p></div>
+          ))}
+        </div>
+        {!controle.sources && (
+          <p className="mt-4 text-sm text-gray-600">Spécification hors périmètre applicatif : seuls les contrôles internes au document sont faits.</p>
+        )}
+        {groups.map(g => {
+          const items = controle.points.filter(p => p.nature === g.nature);
+          if (!items.length) return null;
+          return (
+            <section key={g.nature} className="mt-6">
+              <h3 className={`text-sm font-semibold ${g.nature === 'Écart' ? 'text-amber-700' : 'text-gray-900'}`}>{g.titre} ({items.length})</h3>
+              {g.aide && <p className="text-xs text-gray-600 mt-0.5">{g.aide}</p>}
+              <ol className="mt-2 divide-y divide-gray-200 border-t border-gray-200">
+                {items.map((p, i) => (
+                  <li key={i} className="py-2 text-sm grid sm:grid-cols-[9rem_1fr] gap-x-4">
+                    <span className="text-xs text-gray-600">{p.partie}</span>
+                    <span>
+                      <span className="text-gray-900">{p.texte}</span>
+                      {p.source && <span className="block text-xs text-gray-600 mt-0.5">{p.source}</span>}
+                    </span>
+                  </li>
+                ))}
+              </ol>
+            </section>
+          );
+        })}
+        {!controle.points.length && <p className="mt-6 text-sm text-gray-700">Rien à signaler : tout le document est tiré des sources.</p>}
       </div>
     </div>
   );
@@ -664,27 +741,6 @@ function GenerateTab({ onGenerated }: { onGenerated: (spec: SpecificationSummary
               className="w-full px-2.5 py-1.5 border border-gray-200 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-amber-400"
             />
           </div>
-
-          {/* Thème visuel */}
-          {themes.length > 0 && (
-            <div>
-              <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wider mb-1.5">
-                Thème visuel
-              </label>
-              <div className="flex flex-col gap-1">
-                {themes.map(t => (
-                  <button key={t.name} type="button" onClick={() => setStyle(t.name)}
-                    className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs border transition-all ${
-                      style === t.name
-                        ? 'bg-amber-50 border-amber-400 text-amber-800 font-semibold'
-                        : 'border-gray-200 text-gray-600 hover:border-gray-300'
-                    }`}>
-                    {t.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
 
           {/* spacer */}
           <div className="flex-1" />

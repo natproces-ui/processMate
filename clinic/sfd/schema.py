@@ -167,6 +167,8 @@ class ElementUI(BaseModel):
     type: str = ""
     description: str = ""
     obligatoire: bool = False
+    options: CoercedStrList = Field(default_factory=list)   # valeurs d'une liste
+    origine: str = ""       # « fiche » : repris de la fiche de l'applicatif ; « proposé » : à confirmer en atelier
 
 
 class InterfaceUI(BaseModel):
@@ -175,6 +177,7 @@ class InterfaceUI(BaseModel):
     description: str = ""
     acteur: str = ""
     elements: List[ElementUI] = Field(default_factory=list)
+    origine: str = ""
 
 
 class InterfaceExterne(BaseModel):

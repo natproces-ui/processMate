@@ -24,9 +24,11 @@ from pydantic import BaseModel
 from database.supabase_client import get_supabase
 from sfd.generation import generate_sfd, chat_with_sfd
 from sfd.data_transformer import build_sfd_context, build_tool_context
-from sfd.html_renderer import render_html
+from sfd.html_renderer import render_html  # noqa: F401 (ancien rendu à thèmes, plus servi)
 from sfd.word_renderer import render_docx  # noqa: F401 (ancien rendu à thèmes)
-from sfd.word_pro_renderer import render_docx_pro
+from sfd.word_pro_renderer import render_docx_pro, render_html_pro
+from sfd.controle import controler
+from sfd.sources import charger_faits
 from sfd.prototype_renderer import render_prototype
 from urllib.parse import quote
 from sfd.themes import list_themes
@@ -118,6 +120,46 @@ def _resolve_scope_name(db, scope_type: str, scope_id: Optional[str]) -> str:
         return scope_type
     row = db.table("process_taxonomy").select("name").eq("id", scope_id).execute().data
     return row[0]["name"] if row else scope_id
+
+
+_FAITS_CACHE: Dict[str, tuple] = {}
+
+
+def _faits(row: Dict):
+    """Faits sources d'une spécification d'applicatif (fiche et procédures), gardés une minute : l'aperçu, le Word
+    et le prototype ouverts à la suite ne relisent pas toute la base. Autres périmètres : None."""
+    if row.get("scope_type") != "applicatif" or not row.get("scope_id"):
+        return None
+    import time
+    key = str(row["scope_id"])
+    hit = _FAITS_CACHE.get(key)
+    if hit and time.monotonic() - hit[0] < 60:
+        return hit[1]
+    try:
+        faits = charger_faits(key)
+    except Exception as exc:   # la fiche reste lisible même si les procédures ne le sont pas
+        logger.warning(f"[specs] Faits de l'applicatif {key} illisibles : {exc}")
+        faits = None
+    _FAITS_CACHE[key] = (time.monotonic(), faits)
+    return faits
+
+
+def _prepare(row: Dict):
+    """Spécification rapprochée de ses faits sources, faits et rapport de contrôle."""
+    sfd = SFDDocument(**row["sfd_json"])
+    if row.get("status"):
+        sfd.meta.statut = row["status"]
+    faits = _faits(row)
+    sfd, rapport = controler(sfd, faits)
+    return sfd, faits, rapport
+
+
+def _scope_label(row: Dict) -> str:
+    n = len(row.get("procedure_ids") or [])
+    scope = row.get("scope_name") or ""
+    if row.get("scope_type") == "applicatif":
+        scope = f"Applicatif {scope}"
+    return ", ".join(x for x in (scope, f"{n} procédure{'s' if n > 1 else ''}" if n else "") if x)
 
 
 def _spec_summary(spec: Dict) -> Dict:
@@ -371,17 +413,14 @@ async def get_specification(spec_id: str):
 async def preview_specification(spec_id: str):
     """Retourne le rendu HTML de la spécification."""
     db = get_supabase()
-    res = db.table("specifications").select("sfd_json, style").eq("id", spec_id).execute()
+    res = db.table("specifications").select("sfd_json, status, scope_type, scope_id, scope_name, procedure_ids").eq("id", spec_id).execute()
     if not res.data:
         raise HTTPException(404, "Spécification introuvable")
-
-    row   = res.data[0]
-    style = row.get("style", "corporate_blue")
-
+    row = res.data[0]
     try:
-        sfd  = SFDDocument(**row["sfd_json"])
-        html = render_html(sfd, style=style)
-        return HTMLResponse(content=html, status_code=200)
+        # même document que le Word (charte commune), pas l'ancien rendu à thèmes
+        sfd, faits, rapport = _prepare(row)
+        return HTMLResponse(content=render_html_pro(sfd, _scope_label(row), faits, rapport), status_code=200)
     except Exception as exc:
         logger.exception(f"[specs/preview] Erreur rendu HTML : {exc}")
         raise HTTPException(500, f"Erreur de rendu : {exc}")
@@ -391,7 +430,7 @@ async def preview_specification(spec_id: str):
 async def export_specification(spec_id: str):
     """Génère et retourne le document Word (.docx) de la spécification."""
     db = get_supabase()
-    res = db.table("specifications").select("sfd_json, style, title, status, scope_type, scope_name, procedure_ids").eq("id", spec_id).execute()
+    res = db.table("specifications").select("sfd_json, title, status, scope_type, scope_id, scope_name, procedure_ids").eq("id", spec_id).execute()
     if not res.data:
         raise HTTPException(404, "Spécification introuvable")
 
@@ -399,15 +438,8 @@ async def export_specification(spec_id: str):
     title = row.get("title") or "specification"
 
     try:
-        sfd = SFDDocument(**row["sfd_json"])
-        sfd.meta.statut = row.get("status") or sfd.meta.statut
-        n = len(row.get("procedure_ids") or [])
-        scope = row.get("scope_name") or ""
-        if row.get("scope_type") == "applicatif":
-            scope = f"Applicatif {scope}"
-        label = ", ".join(x for x in (scope, f"{n} procédure{'s' if n > 1 else ''}" if n else "") if x)
-        # même charte que les autres livrables (le style choisi reste celui de l'aperçu à l'écran)
-        docx  = render_docx_pro(sfd, label)
+        sfd, faits, rapport = _prepare(row)
+        docx  = render_docx_pro(sfd, _scope_label(row), faits, rapport)
         fname = title.replace("/", "-")[:80]
         ascii_name = fname.encode("ascii", "ignore").decode().strip() or "specification"
         return Response(
@@ -424,16 +456,12 @@ async def export_specification(spec_id: str):
 async def prototype_specification(spec_id: str):
     """Prototype d'écrans cliquable (HTML autonome) tiré de la spécification : écrans, contrôles, cas d'utilisation."""
     db = get_supabase()
-    res = db.table("specifications").select("sfd_json, title, scope_type, scope_name, procedure_ids").eq("id", spec_id).execute()
+    res = db.table("specifications").select("sfd_json, title, status, scope_type, scope_id, scope_name, procedure_ids").eq("id", spec_id).execute()
     if not res.data:
         raise HTTPException(404, "Spécification introuvable")
     row = res.data[0]
-    sfd = SFDDocument(**row["sfd_json"])
-    n = len(row.get("procedure_ids") or [])
-    scope = row.get("scope_name") or ""
-    if row.get("scope_type") == "applicatif":
-        scope = f"Applicatif {scope}"
-    label = ", ".join(x for x in (scope, f"{n} procédure{'s' if n > 1 else ''}" if n else "") if x)
+    sfd, _, _ = _prepare(row)   # écrans et champs de la fiche : vrais types, valeurs des listes
+    label = _scope_label(row)
     fname = f"Prototype {(row.get('title') or 'specification').replace('/', '-')[:70]}"
     ascii_name = fname.encode("ascii", "ignore").decode().strip() or "prototype"
     return Response(
@@ -441,6 +469,17 @@ async def prototype_specification(spec_id: str):
         media_type = "text/html; charset=utf-8",
         headers    = {"Content-Disposition": f"attachment; filename=\"{ascii_name}.html\"; filename*=UTF-8''{quote(fname)}.html"},
     )
+
+
+@router.get("/{spec_id}/controle")
+async def controle_specification(spec_id: str):
+    """Rapport de contrôle : couverture des étapes, points à trancher, écarts avec la fiche ou internes au document."""
+    db = get_supabase()
+    res = db.table("specifications").select("sfd_json, status, scope_type, scope_id, scope_name, procedure_ids").eq("id", spec_id).execute()
+    if not res.data:
+        raise HTTPException(404, "Spécification introuvable")
+    _, faits, rapport = _prepare(res.data[0])
+    return {"success": True, "controle": {**rapport.to_dict(), "sources": bool(faits)}}
 
 
 @router.post("/{spec_id}/chat")
