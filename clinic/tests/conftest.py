@@ -10,6 +10,8 @@ import pytest
 @pytest.fixture(autouse=True)
 def _no_real_services(monkeypatch):
     from database import supabase_client
+    # figures des spécifications : pas de navigateur par défaut (tests rapides) ; tests/test_figures.py l'active
+    monkeypatch.setenv("SFD_FIGURES", "0")
 
     def refuse(*_a, **_k):
         raise RuntimeError("Test : appel à un service réel interdit (base, Jira, e-mail)")

@@ -27,7 +27,8 @@ def _q(s: str) -> str:
 
 def _wrap(s: str, width: int = 26) -> str:
     """Retour à la ligne des libellés longs (Graphviz ne le fait pas seul)."""
-    words, lines, cur = str(s).split(), [], ""
+    s = str(s).replace(">=", "≥").replace("<=", "≤").replace("!=", "≠")
+    words, lines, cur = s.split(), [], ""
     for w in words:
         if cur and len(cur) + 1 + len(w) > width:
             lines.append(cur); cur = w

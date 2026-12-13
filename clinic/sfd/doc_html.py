@@ -157,7 +157,8 @@ class HtmlDoc:
         if isinstance(data, str):
             src = data if data.startswith("data:") else ""
         else:
-            src = "data:image/png;base64," + base64.b64encode(data).decode()
+            mime = "image/jpeg" if data[:2] == b"\xff\xd8" else "image/png"
+            src = f"data:{mime};base64," + base64.b64encode(data).decode()
         if not src:
             return False
         self._figures += 1

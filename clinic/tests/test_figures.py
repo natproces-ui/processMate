@@ -1,0 +1,149 @@
+"""Figures des spécifications : construites depuis la spécification et les faits, texte échappé, sens des échanges
+respecté, maquettes rendues sans script ni réseau, repli quand le navigateur manque."""
+import io
+
+import pytest
+from docx import Document
+
+from sfd import figures as F
+from sfd.schema import SFDDocument
+from sfd.sources import faits_applicatif
+
+DETAIL = {
+    "tool": {"id": "t1", "name": "TI+", "design_css": "body{font:13px Arial}"},
+    "screens": [
+        {"id": "s1", "name": "Saisie", "html": "<div class='app'>Saisie</div>", "fields": []},
+        {"id": "s2", "name": "Validation", "html": "<div>Validation</div>", "fields": []},
+    ],
+}
+PROC = {
+    "id": "w1", "title": "Transfert", "procedure_metadata_json": {"nom": "Transfert", "ref": "PR-01"},
+    "workflow_json": [
+        {"id": "0", "étape": "Début", "typeBpmn": "StartEvent", "outil": ""},
+        {"id": "1", "étape": "Saisir", "typeBpmn": "Task", "outil": "TI+"},
+        {"id": "2", "étape": "Montant ?", "typeBpmn": "ExclusiveGateway", "outil": ""},
+        {"id": "3", "étape": "Valider", "typeBpmn": "Task", "outil": "TI+, Nova"},
+        {"id": "4", "étape": "Fin", "typeBpmn": "EndEvent", "outil": ""},
+    ],
+}
+
+
+def _sfd(**interfaces):
+    return SFDDocument(**{
+        "meta": {"nom_projet": "Spécification de TI+"},
+        "acteurs": [{"id": "ACT001", "nom": "Gestionnaire <b>BOI</b>", "type": "interne"},
+                    {"id": "ACT002", "nom": "Nova", "type": "externe"}],
+        "modules": [{"id": "MOD001", "nom": "Transferts", "fonctions": [
+            {"id": "F001", "nom": "Saisir", "priorite": "Critique"}, {"id": "F002", "nom": "Contrôler", "origine": "proposé"}]}],
+        "cas_utilisation": [{"id": "UC001", "nom": "Transfert", "acteur_principal": "ACT001", "acteurs_secondaires": ["ACT002"],
+                             "flux_nominal": [{"numero": 1, "description": "Saisit", "ecran": "Saisie"},
+                                              {"numero": 2, "description": "Complète", "ecran": "Saisie"},
+                                              {"numero": 3, "description": "Valide", "ecran": "Validation"},
+                                              {"numero": 4, "description": "Archive", "ecran": "Archives"}]},
+                            {"id": "UC002", "nom": "Un écran", "acteur_principal": "ACT001",
+                             "flux_nominal": [{"numero": 1, "description": "Saisit", "ecran": "Saisie"}]}],
+        "interfaces": {"interfaces_ui": [{"id": "IHM001", "nom_ecran": "Saisie"}],
+                       "interfaces_externes": interfaces.get("ext", [
+                           {"id": "INT001", "nom": "Nova", "systeme_tiers": "Nova", "description": "Blocage de provision (sortant)"},
+                           {"id": "INT002", "nom": "SWIFT", "systeme_tiers": "SWIFT", "description": "Messages", "sens": "entrant"},
+                           {"id": "INT003", "nom": "EDI", "systeme_tiers": "EDI", "description": "Titres"}])},
+        "schemas_conceptuels": [{"id": "SCH001", "titre": "Séquence", "participants": ["Gestionnaire (ACT001)", "TI+"],
+                                 "messages": [{"de": "Gestionnaire (ACT001)", "vers": "TI+", "texte": "Montant >= 100 000"},
+                                              {"de": "TI+", "vers": "Gestionnaire (ACT001)", "texte": "Accusé", "retour": True}]}],
+    })
+
+
+def test_sens_des_echanges():
+    x = _sfd().interfaces.interfaces_externes
+    assert [F.sens_echange(i) for i in x] == ["sortant", "entrant", ""]
+    assert F.sans_sens(x[0].description) == "Blocage de provision"
+
+
+def test_contexte_sens_inconnu_sans_fleche_et_texte_echappe():
+    html = F.contexte(_sfd(), "TI+").html
+    assert "Gestionnaire &lt;b&gt;BOI&lt;/b&gt;" in html and "<b>BOI" not in html
+    # Nova est un applicatif : il n'est pas repris parmi les utilisateurs
+    assert html.count('class="act"') == 1
+    assert "Envoient à TI+" in html and "Reçoivent de TI+" in html and "Sens de l'échange non précisé" in html
+    # EDI (sens inconnu) : relié sans flèche
+    assert '{"a": "app", "sa": "b", "b": "s2", "sb": "t", "curve": "v"}' in html
+
+
+def test_deroule_et_place_dans_les_procedures():
+    f = faits_applicatif(DETAIL, [PROC])
+    assert f.procedures[0].deroule == [("tache", True), ("decision", False), ("tache", True)]
+    pages = F.participation(f)
+    assert len(pages) == 1 and "<b>2</b> / 3" in pages[0].html
+
+
+def test_ecrans_parcourus_et_cas_utilisation():
+    f = faits_applicatif(DETAIL, [PROC])
+    sfd = _sfd()
+    pg = F.ecrans_parcourus(sfd.cas_utilisation[0], f, lambda nom: b"\x89PNG")
+    assert "Étapes 1 et 2" in pg.html and "Écran proposé" in pg.html and "data:image/png;base64" in pg.html
+    assert F.ecrans_parcourus(sfd.cas_utilisation[1], f, lambda nom: None) is None   # un seul écran
+    uc = F.cas_utilisation(sfd, "TI+").html
+    assert "avec Nova" in uc and "UC001" in uc
+    assert "Fonction proposée" in F.carte_fonctionnelle(sfd).html
+    assert "≥ 100 000" in F.sequence(sfd.schemas_conceptuels[0], "TI+").html
+
+
+def test_maquette_sans_script():
+    pg = F.maquette("<div>x</div><script>alert(1)</script>", "body{}")
+    assert pg.js is False and pg.selecteur is None
+    assert F.maquette("  ", "") is None
+
+
+def test_largeur_impression():
+    import struct, zlib
+    def png(w):
+        raw = b"".join(b"\x00" + b"\xff" * 3 * w for _ in range(1))
+        chunk = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d))
+        return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, 1, 8, 2, 0, 0, 0))
+                + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+    assert F.largeur_cm(png(1660)) == 17.0       # 830 px de mise en page
+    assert F.largeur_cm(png(830)) == 8.5
+    assert F.largeur_cm(b"rien") == 17.0
+
+
+def test_repli_sans_navigateur():
+    from sfd.word_pro_renderer import dessiner, render_docx_pro
+    f = faits_applicatif(DETAIL, [PROC])
+    figs = dessiner(_sfd(), f)          # SFD_FIGURES=0 (conftest) : aucune figure, le document garde ses replis
+    assert not figs.get("contexte")
+    doc = Document(io.BytesIO(render_docx_pro(_sfd(), "Applicatif TI+", f)))
+    assert any("Procédures sources" in p.text for p in doc.paragraphs)
+
+
+def _navigateur():
+    try:
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as p:
+            p.chromium.launch().close()
+        return True
+    except Exception:
+        return False
+
+
+@pytest.mark.skipif(not _navigateur(), reason="Chromium (Playwright) non installé")
+def test_rendu_reel(monkeypatch):
+    monkeypatch.setenv("SFD_FIGURES", "1")
+    from sfd.word_pro_renderer import dessiner, render_docx_pro
+    f = faits_applicatif(DETAIL, [PROC])
+    figs = dessiner(_sfd(), f)
+    assert figs["contexte"][:4] == b"\x89PNG" and figs["carte"] and figs["uc"] and figs["schemas"]["SCH001"]
+    assert figs["maquettes"]["IHM001"][:2] == b"\xff\xd8" and figs["parcours"]["UC001"]
+
+    def isolement(s):
+        # maquette : aucun script ; page générée : aucun accès au réseau
+        pg = s._ctx_nojs.new_page()
+        pg.set_content("<div id=x>avant</div><script>document.getElementById('x').textContent='après'</script>")
+        texte = pg.evaluate("document.getElementById('x').textContent")
+        pg2 = s._ctx_js.new_page()
+        pg2.set_content("<p></p>")
+        reseau = pg2.evaluate("fetch('http://example.com/', {mode: 'no-cors'}).then(()=>'ouvert').catch(()=>'fermé')")
+        return texte, reseau
+
+    assert F.executer(isolement) == ("avant", "fermé")
+    doc = Document(io.BytesIO(render_docx_pro(_sfd(), "Applicatif TI+", f)))
+    assert len(doc.inline_shapes) >= 5

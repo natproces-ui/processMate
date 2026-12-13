@@ -4,16 +4,19 @@ charte commune des livrables) et en aperçu HTML (HtmlDoc, même charte) : les d
 
 Le document est rapproché de ses faits sources (controle.py) avant d'être écrit : écrans et champs de la fiche,
 origine de chaque élément (« Fiche » ou « Proposé »), points à trancher, couverture des étapes. Il commence par
-une synthèse (chiffres clés, carte des échanges, ce qu'il reste à trancher), puis les parties numérotées.
-Les schémas sont dessinés sur le serveur (diagrams.py, Graphviz), sans service externe.
+une synthèse (chiffres clés, contexte de l'applicatif, ce qu'il reste à trancher), puis les parties numérotées.
+Les figures sont dessinées sur le serveur (figures.py : navigateur sans interface, sans accès au réseau), en une
+seule passe avant l'écriture. Une figure qui n'a pas pu être dessinée laisse place à son repli : Graphviz
+(diagrams.py) ou le tableau qu'elle résume.
 """
 from __future__ import annotations
 
-from typing import Callable, List, Optional, Sequence
+from typing import Any, Callable, Dict, List, Optional, Sequence
 
 from manager.tool_references import norm
 from processor.word_pro import ProDoc
 
+from . import figures as F
 from .controle import A_TRANCHER, Rapport, controler, couverture, couvrant
 from .diagrams import carte_echanges_png, schema_png
 from .doc_html import HtmlDoc
@@ -52,7 +55,43 @@ class _Parties:
         self.d.h2(f"{self.n}.{self.sub} {titre}")
 
 
-def _ecrire(d, sfd: SFDDocument, faits: Optional[Faits], r: Rapport, scope_label: str):
+def _personnes(sfd: SFDDocument) -> List[str]:
+    systemes = {norm(x.systeme_tiers or x.nom) for x in sfd.interfaces.interfaces_externes}
+    return [a.nom for a in sfd.acteurs if norm(a.nom) not in systemes]
+
+
+def dessiner(sfd: SFDDocument, faits: Optional[Faits]) -> Dict[str, Any]:
+    """Toutes les figures du document, dessinées en une passe (un navigateur). Clé absente ou None : repli."""
+    app = faits.applicatif if faits else (sfd.meta.nom_projet or "Applicatif")
+
+    def tout(s: F.Session) -> Dict[str, Any]:
+        out: Dict[str, Any] = {"contexte": s.png(F.contexte(sfd, app)), "carte": s.png(F.carte_fonctionnelle(sfd)),
+                               "uc": s.png(F.cas_utilisation(sfd, app)), "maquettes": {}, "parcours": {}, "schemas": {}}
+        out["participation"] = [s.png(p) for p in F.participation(faits)] if faits is not None else []
+        vues: Dict[str, Optional[bytes]] = {}
+
+        def vignette(nom: str) -> Optional[bytes]:
+            ec = faits.ecran(nom) if faits is not None else None
+            if ec is None or not ec.html:
+                return None
+            if norm(nom) not in vues:
+                vues[norm(nom)] = s.png(F.maquette(ec.html, faits.design_css))
+            return vues[norm(nom)]
+
+        for ui in sfd.interfaces.interfaces_ui:
+            out["maquettes"][ui.id] = vignette(ui.nom_ecran)
+        for uc in sfd.cas_utilisation:
+            out["parcours"][uc.id] = s.png(F.ecrans_parcourus(uc, faits, vignette))
+        for sch in sfd.schemas_conceptuels:
+            # séquences dessinées ici ; logigrammes par Graphviz, qui place mieux décisions et libellés
+            out["schemas"][sch.id] = s.png(F.sequence(sch, app, _personnes(sfd)))
+        return out
+
+    return F.executer(tout) or {}
+
+
+def _ecrire(d, sfd: SFDDocument, faits: Optional[Faits], r: Rapport, scope_label: str, figs: Optional[Dict[str, Any]] = None):
+    figs = figs or {}
     m = sfd.meta
     acteurs = {a.id: a.nom for a in sfd.acteurs}
     rg_by_id = {x.id: x for x in sfd.regles_gestion}
@@ -86,14 +125,18 @@ def _ecrire(d, sfd: SFDDocument, faits: Optional[Faits], r: Rapport, scope_label
                + ("Chacune est reprise par au moins une fonction de ce document." if r.etapes_couvertes == r.etapes_total else
                   f"{r.etapes_couvertes} sont reprises par au moins une fonction de ce document ; les "
                   f"{r.etapes_total - r.etapes_couvertes} autres figurent dans les points à trancher."))
-    if ext:
-        app = faits.applicatif if faits else (m.nom_projet or "Applicatif")
+    app = faits.applicatif if faits else (m.nom_projet or "Applicatif")
+    if figs.get("contexte"):
+        d.figure(figs["contexte"], f"Contexte de {app} : ses utilisateurs et les applicatifs avec lesquels il échange, "
+                                   "dans quel sens (détail en partie Interfaces)", max_width_cm=F.largeur_cm(figs["contexte"]), max_height_cm=15)
+    elif ext:
         png = carte_echanges_png(app, [(x.id, x.systeme_tiers or x.nom) for x in ext])
         if png:
             d.figure(png, f"Applicatifs avec lesquels {app} échange (détail en partie Interfaces)", max_width_cm=12, max_height_cm=10)
 
     # Contexte
-    if sfd.contexte.presentation_client or sfd.contexte.objectifs_metier or sfd.documents_reference or m.historique_revisions:
+    if (sfd.contexte.presentation_client or sfd.contexte.objectifs_metier or sfd.documents_reference or m.historique_revisions
+            or (faits is not None and faits.procedures)):
         P.h1("Contexte et objectifs")
         if sfd.contexte.presentation_client:
             P.h2("Organisation concernée"); d.para(sfd.contexte.presentation_client)
@@ -101,7 +144,15 @@ def _ecrire(d, sfd: SFDDocument, faits: Optional[Faits], r: Rapport, scope_label
             P.h2("Objectifs métier"); d.bullets(sfd.contexte.objectifs_metier)
         if faits is not None and faits.procedures:
             P.h2("Procédures sources")
-            d.table(["Procédure", "Référence", "Version", "Étapes"],
+            parts = [x for x in figs.get("participation") or [] if x]
+            if parts and len(parts) == len(figs["participation"]):
+                d.para(f"Pour chaque procédure, toutes ses étapes dans l'ordre du déroulé ; celles réalisées dans {app} "
+                       "sont marquées. Les procédures où l'applicatif pèse le plus viennent en premier.", after=6)
+                for i, png in enumerate(parts):
+                    d.figure(png, f"Place de {app} dans les procédures sources" + (" (suite)" if i else ""),
+                             max_width_cm=F.largeur_cm(png), max_height_cm=22)
+            else:
+                d.table(["Procédure", "Référence", "Version", "Étapes"],
                     [[p.titre, p.ref, p.version, str(len(p.etapes))] for p in sorted(faits.procedures, key=lambda p: norm(p.titre))],
                     [9.5, 4, 1.8, 1.7], num_cols=[3], size=8.5)
         if sfd.documents_reference:
@@ -142,6 +193,8 @@ def _ecrire(d, sfd: SFDDocument, faits: Optional[Faits], r: Rapport, scope_label
     # Cas d'utilisation
     if sfd.cas_utilisation:
         P.h1("Cas d'utilisation")
+        if figs.get("uc"):
+            d.figure(figs["uc"], f"Cas d'utilisation de {app} et leurs acteurs", max_width_cm=F.largeur_cm(figs["uc"]), max_height_cm=18)
         for uc in sfd.cas_utilisation:
             P.h2(f"{uc.id} {uc.nom}")
             d.fields([("Acteur principal", acteurs.get(uc.acteur_principal, uc.acteur_principal)),
@@ -154,6 +207,9 @@ def _ecrire(d, sfd: SFDDocument, faits: Optional[Faits], r: Rapport, scope_label
                             [[str(f.numero), f.description, f.ecran, f.source] for f in uc.flux_nominal], [1, 9.6, 4, 2.4], num_cols=[0], size=9)
                 else:
                     d.table(["N°", "Action"], [[str(f.numero), f.description] for f in uc.flux_nominal], [1.2, 15.8], num_cols=[0], size=9.5)
+            if (figs.get("parcours") or {}).get(uc.id):
+                d.figure(figs["parcours"][uc.id], f"{uc.id} : écrans parcourus dans le déroulé nominal",
+                         max_width_cm=F.largeur_cm(figs["parcours"][uc.id]), max_height_cm=14)
             if uc.flux_alternatifs:
                 d.h3("Variantes"); d.bullets(uc.flux_alternatifs)
             if uc.flux_erreur:
@@ -162,8 +218,11 @@ def _ecrire(d, sfd: SFDDocument, faits: Optional[Faits], r: Rapport, scope_label
     # Modules et fonctions
     if sfd.modules:
         P.h1("Modules et fonctions")
-        d.table(["Module", "Fonctions"], [[f"{x.id} {x.nom}", "\n".join(f"{f.id} {f.nom}" for f in x.fonctions)] for x in sfd.modules],
-                [5.5, 11.5], bold_first=True)
+        if figs.get("carte"):
+            d.figure(figs["carte"], f"Carte fonctionnelle de {app} par module", max_width_cm=F.largeur_cm(figs["carte"]), max_height_cm=22)
+        else:
+            d.table(["Module", "Fonctions"], [[f"{x.id} {x.nom}", "\n".join(f"{f.id} {f.nom}" for f in x.fonctions)] for x in sfd.modules],
+                    [5.5, 11.5], bold_first=True)
         for mod in sfd.modules:
             P.h2(f"{mod.id} {mod.nom}")
             if mod.description:
@@ -215,6 +274,9 @@ def _ecrire(d, sfd: SFDDocument, faits: Optional[Faits], r: Rapport, scope_label
                     d.para(s.description)
                 if s.acteur:
                     d.muted(f"Utilisé par : {acteurs.get(s.acteur, s.acteur)}")
+                if (figs.get("maquettes") or {}).get(s.id):
+                    d.figure(figs["maquettes"][s.id], f"Maquette de l'écran « {s.nom_ecran} » (fiche de {app})",
+                             max_width_cm=17, max_height_cm=13, border=True)
                 if s.elements:
                     with_origin = any(e.origine for e in s.elements)
                     head = ["Élément", "Type", "Description", "Obligatoire"] + (["Origine"] if with_origin else [])
@@ -226,8 +288,14 @@ def _ecrire(d, sfd: SFDDocument, faits: Optional[Faits], r: Rapport, scope_label
                     d.table(head, rows, [4, 2.2, 7, 2, 1.8] if with_origin else [4, 2.2, 8.6, 2.2], bold_first=True)
         if ext:
             P.h2("Échanges avec les autres applicatifs")
-            d.table(["Réf.", "Applicatif", "Échange", "Format"],
-                    [[x.id, x.systeme_tiers or x.nom, x.description, x.format_echange] for x in ext], [1.5, 3.5, 9, 3])
+            sens = {"entrant": "Entrant", "sortant": "Sortant", "deux sens": "Deux sens"}
+            if any(F.sens_echange(x) for x in ext):
+                d.table(["Réf.", "Applicatif", "Sens", "Échange", "Format"],
+                        [[x.id, x.systeme_tiers or x.nom, sens.get(F.sens_echange(x), "À préciser"), F.sans_sens(x.description),
+                          x.format_echange] for x in ext], [1.5, 3.2, 1.8, 7.7, 2.8])
+            else:
+                d.table(["Réf.", "Applicatif", "Échange", "Format"],
+                        [[x.id, x.systeme_tiers or x.nom, x.description, x.format_echange] for x in ext], [1.5, 3.5, 9, 3])
 
     # Exigences non fonctionnelles
     enf = sfd.exigences_non_fonctionnelles
@@ -268,8 +336,10 @@ def _ecrire(d, sfd: SFDDocument, faits: Optional[Faits], r: Rapport, scope_label
             P.h2(sch.titre)
             if sch.description:
                 d.para(sch.description)
-            png = schema_png(sch)
-            if not png or not d.figure(png, sch.titre, max_width_cm=16, max_height_cm=13):
+            png = (figs.get("schemas") or {}).get(sch.id)
+            larg = F.largeur_cm(png) if png else 16
+            png = png or schema_png(sch)
+            if not png or not d.figure(png, sch.titre, max_width_cm=larg, max_height_cm=21):
                 d.muted("Ce schéma n'a pas pu être dessiné ; sa description ci-dessus en donne le contenu.")
 
     # Glossaire
@@ -283,7 +353,7 @@ def _rendre(factory: Callable, sfd: SFDDocument, scope_label: str, faits: Option
     if rapport is None:
         sfd, rapport = controler(sfd, faits)
     d = factory(sfd.meta.nom_projet, scope_label, header_label=sfd.meta.nom_projet)
-    _ecrire(d, sfd, faits, rapport, scope_label)
+    _ecrire(d, sfd, faits, rapport, scope_label, dessiner(sfd, faits))
     return d.bytes()
 
 

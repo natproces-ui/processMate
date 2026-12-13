@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from manager.tool_references import mentions, norm
 
@@ -59,6 +59,8 @@ class Procedure:
     code: str = ""          # « P07 » : référence courte citée par la rédaction (« P07-12 » = étape 12)
     version: str = ""
     etapes: List[Etape] = field(default_factory=list)
+    # tout le déroulé, dans l'ordre : (« tache » ou « decision », étape réalisée dans l'applicatif)
+    deroule: List[Tuple[str, bool]] = field(default_factory=list)
 
     @property
     def libelle(self) -> str:
@@ -129,7 +131,11 @@ def faits_applicatif(detail: Dict[str, Any], procedures: List[Dict[str, Any]]) -
             e = enr.get(str(s.get("id"))) or {}
             textes += [s.get("étape") or "", s.get("condition") or ""] + [str(e.get(k) or "") for k in
                                                                           ("descriptif", "declencheur", "duree_estimee", "frequence", "kpi")]
-            if not mentions(s.get("outil"), olds):
+            type_bpmn = str(s.get("typeBpmn") or "")
+            avec_app = mentions(s.get("outil"), olds)
+            if not type_bpmn.endswith("Event"):
+                proc.deroule.append(("decision" if type_bpmn.endswith("Gateway") else "tache", bool(avec_app)))
+            if not avec_app:
                 continue
             proc.etapes.append(Etape(id=str(s.get("id")), numero=str(s.get("id")), libelle=s.get("étape") or s.get("etape") or "",
                                      acteur=s.get("acteur") or s.get("département") or "", condition=s.get("condition") or "",

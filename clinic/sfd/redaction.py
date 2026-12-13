@@ -341,7 +341,7 @@ def _assembler(faits: Faits, p1: Passe1, p2: Passe2, titre: str) -> SFDDocument:
                               elements=[ElementUI(nom=c.nom, type=c.type, obligatoire=c.obligatoire, description=c.description,
                                                   origine="proposé") for c in e.champs]))
     ext = [InterfaceExterne(id=f"INT{i:03d}", nom=x.applicatif, systeme_tiers=x.applicatif, format_echange=x.format or "À préciser",
-                            description=x.description + (f" ({x.sens})" if x.sens else ""))
+                            description=x.description, sens=x.sens or "")
            for i, x in enumerate(p2.echanges, start=1)]
 
     cas = [CasUtilisation(id=c.id, nom=c.nom, acteur_principal=c.acteur, acteurs_secondaires=c.autres_acteurs,

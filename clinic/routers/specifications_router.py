@@ -461,8 +461,10 @@ async def preview_specification(spec_id: str):
     row = res.data[0]
     try:
         # même document que le Word (charte commune), pas l'ancien rendu à thèmes
-        sfd, faits, rapport = _prepare(row)
-        return HTMLResponse(content=render_html_pro(sfd, _scope_label(row), faits, rapport), status_code=200)
+        sfd, faits, rapport = await asyncio.to_thread(_prepare, row)
+        # les figures sont dessinées par un navigateur : hors de la boucle, pour ne pas bloquer les autres requêtes
+        contenu = await asyncio.to_thread(render_html_pro, sfd, _scope_label(row), faits, rapport)
+        return HTMLResponse(content=contenu, status_code=200)
     except Exception as exc:
         logger.exception(f"[specs/preview] Erreur rendu HTML : {exc}")
         raise HTTPException(500, f"Erreur de rendu : {exc}")
@@ -480,8 +482,8 @@ async def export_specification(spec_id: str):
     title = row.get("title") or "specification"
 
     try:
-        sfd, faits, rapport = _prepare(row)
-        docx  = render_docx_pro(sfd, _scope_label(row), faits, rapport)
+        sfd, faits, rapport = await asyncio.to_thread(_prepare, row)
+        docx  = await asyncio.to_thread(render_docx_pro, sfd, _scope_label(row), faits, rapport)
         fname = title.replace("/", "-")[:80]
         ascii_name = fname.encode("ascii", "ignore").decode().strip() or "specification"
         return Response(

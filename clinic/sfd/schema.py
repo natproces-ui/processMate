@@ -204,6 +204,7 @@ class InterfaceExterne(BaseModel):
     systeme_tiers: str = ""
     description: str = ""
     format_echange: str = ""
+    sens: str = ""           # entrant | sortant | deux sens (anciennes spécifications : mention en fin de description)
 
 
 class Interfaces(BaseModel):

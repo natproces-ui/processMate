@@ -1,0 +1,545 @@
+"""
+figures.py : les figures des spécifications, dessinées en HTML/SVG et photographiées par un navigateur sans interface
+(Chromium, Playwright) sur le serveur. Aucun service externe : le navigateur n'a pas accès au réseau.
+
+Chaque figure a sa propre mise en forme, dans la charte des livrables (Arial, encre, pétrole pour l'applicatif) :
+- contexte : qui utilise l'applicatif, avec quels applicatifs il échange et dans quel sens ;
+- carte fonctionnelle : modules et fonctions ;
+- place dans les procédures : pour chaque procédure, ses étapes dans l'ordre, celles faites dans l'applicatif marquées ;
+- cas d'utilisation (UML) ;
+- écrans parcourus par un cas d'utilisation, avec les maquettes de la fiche ;
+- maquette d'un écran de la fiche ;
+- séquence (lignes de vie, messages numérotés).
+Les logigrammes restent dessinés par Graphviz (diagrams.py) : sur les décisions et leurs libellés, il place mieux.
+
+Les maquettes de la fiche sont du HTML saisi par les utilisateurs : elles sont rendues dans un contexte où JavaScript
+est désactivé. Les autres figures sont produites ici, texte échappé.
+
+Si le navigateur n'est pas disponible, chaque figure vaut None et l'appelant garde son rendu de repli (Graphviz, tableau).
+"""
+from __future__ import annotations
+
+import hashlib
+import html as _html
+import json
+import logging
+import math
+import os
+import re
+import threading
+from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
+
+from manager.tool_references import norm
+
+logger = logging.getLogger(__name__)
+
+ENCRE, GRIS, PETROLE, LIGNE, FILET = "#1A1A1A", "#4D4D4D", "#0B6E80", "#9A9A9A", "#E3E3E3"
+
+
+def e(s) -> str:
+    s = str(s or "").replace(">=", "≥").replace("<=", "≤").replace("!=", "≠")
+    return _html.escape(s, quote=True)
+
+
+# ─── charte commune ──────────────────────────────────────────────────────────
+
+CSS = f"""
+*{{box-sizing:border-box;margin:0;padding:0}}
+html,body{{background:#fff}}
+body{{font:13px/1.4 Arial,'Liberation Sans',Helvetica,sans-serif;color:{ENCRE};padding:4px}}
+.fig{{display:inline-block;background:#fff;padding:14px;position:relative}}
+svg.wires{{position:absolute;left:0;top:0;pointer-events:none;overflow:visible}}
+.id{{color:{PETROLE};font-weight:bold}}
+.muted{{color:{GRIS}}}
+.leg{{display:flex;gap:20px;font-size:11px;color:{GRIS};margin-top:14px;align-items:center;flex-wrap:wrap}}
+.leg span{{display:flex;gap:6px;align-items:center}}
+"""
+
+# Liaisons tracées après la mise en page, d'après la position réelle des blocs
+WIRES = """
+function _b(el,root){const r=el.getBoundingClientRect(),o=root.getBoundingClientRect();return{x:r.left-o.left,y:r.top-o.top,w:r.width,h:r.height}}
+function _a(b,s){return s==='l'?[b.x,b.y+b.h/2]:s==='r'?[b.x+b.w,b.y+b.h/2]:s==='t'?[b.x+b.w/2,b.y]:[b.x+b.w/2,b.y+b.h]}
+function wires(root,list){
+ const NS='http://www.w3.org/2000/svg',s=document.createElementNS(NS,'svg');s.setAttribute('class','wires');
+ s.setAttribute('width',root.scrollWidth);s.setAttribute('height',root.scrollHeight);
+ s.innerHTML='<defs>'+[['g','%(gris)s'],['p','%(petrole)s']].map(([k,c])=>'<marker id="m'+k+'" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="'+c+'"/></marker>').join('')+'</defs>';
+ for(const w of list){
+  const A=document.getElementById(w.a),B=document.getElementById(w.b); if(!A||!B)continue;
+  const a=_a(_b(A,root),w.sa),b=_a(_b(B,root),w.sb),p=document.createElementNS(NS,'path');let d;
+  if(w.curve==='h'){const m=(a[0]+b[0])/2;d=`M${a[0]},${a[1]} C${m},${a[1]} ${m},${b[1]} ${b[0]},${b[1]}`}
+  else if(w.curve==='v'){const m=(a[1]+b[1])/2;d=`M${a[0]},${a[1]} C${a[0]},${m} ${b[0]},${m} ${b[0]},${b[1]}`}
+  else d=`M${a[0]},${a[1]} L${b[0]},${b[1]}`;
+  p.setAttribute('d',d);p.setAttribute('fill','none');p.setAttribute('stroke',w.color||'%(gris)s');p.setAttribute('stroke-width',w.width||1.2);
+  if(w.dash)p.setAttribute('stroke-dasharray','4 3');
+  const m=w.color==='%(petrole)s'?'url(#mp)':'url(#mg)'; if(w.end)p.setAttribute('marker-end',m); if(w.start)p.setAttribute('marker-start',m);
+  s.appendChild(p)}
+ root.appendChild(s)}
+""" % {"gris": GRIS, "petrole": PETROLE}
+
+
+@dataclass
+class Page:
+    html: str
+    js: bool = True                 # False : contenu saisi par un utilisateur (maquette), aucun script
+    selecteur: Optional[str] = ".fig"   # None : la page entière
+    largeur: int = 1400
+    jpeg: bool = False
+
+
+def page(corps: str, css: str = "", js: str = "", wires: Optional[list] = None, largeur: int = 1400) -> Page:
+    script = WIRES + js
+    if wires:
+        script += f"\nwires(document.querySelector('.fig'),{json.dumps(wires)});"
+    script += "\ndocument.body.dataset.ok='1';"
+    doc = (f'<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><style>{CSS}{css}</style></head>'
+           f"<body>{corps}<script>{script}</script></body></html>")
+    return Page(doc, largeur=largeur)
+
+
+# ─── rendu par le navigateur ─────────────────────────────────────────────────
+
+_CACHE: "OrderedDict[str, Optional[bytes]]" = OrderedDict()
+_CACHE_MAX = 300
+_VERROU = threading.Lock()
+_EXEC = ThreadPoolExecutor(max_workers=1, thread_name_prefix="figures")   # un seul navigateur à la fois : mémoire bornée
+_INDISPONIBLE = False
+
+
+def _cle(p: Page) -> str:
+    return hashlib.sha256(f"{p.js}|{p.selecteur}|{p.largeur}|{p.jpeg}|{p.html}".encode("utf-8")).hexdigest()
+
+
+class Session:
+    """Un navigateur ouvert le temps d'un document. Hors du fil de la boucle asyncio (Playwright synchrone)."""
+
+    def __init__(self):
+        self._pw = self._nav = self._ctx_js = self._ctx_nojs = None
+
+    def __enter__(self):
+        global _INDISPONIBLE
+        if _INDISPONIBLE or os.environ.get("SFD_FIGURES", "1") == "0":
+            return self
+        try:
+            from playwright.sync_api import sync_playwright
+            self._pw = sync_playwright().start()
+            self._nav = self._pw.chromium.launch(args=["--disable-dev-shm-usage", "--no-sandbox"])
+            self._ctx_js = self._contexte(True)
+            self._ctx_nojs = self._contexte(False)
+        except Exception as exc:
+            logger.warning(f"[figures] navigateur indisponible : {str(exc)[:200]}")
+            _INDISPONIBLE = "Executable doesn't exist" in str(exc) or isinstance(exc, ImportError)
+            self.__exit__(None, None, None)
+        return self
+
+    def _contexte(self, js: bool):
+        # maquettes (sans script) : 1,5x suffit à la largeur d'une page et garde le document léger
+        ctx = self._nav.new_context(java_script_enabled=js, device_scale_factor=2 if js else 1.5, viewport={"width": 1400, "height": 900})
+        # aucun accès au réseau : seules les ressources incluses dans la page (data:) sont lues
+        ctx.route("**/*", lambda route: route.continue_() if route.request.url.startswith(("data:", "about:")) else route.abort())
+        return ctx
+
+    def __exit__(self, *exc):
+        for obj, meth in ((self._nav, "close"), (self._pw, "stop")):
+            try:
+                if obj is not None:
+                    getattr(obj, meth)()
+            except Exception:
+                pass
+        self._pw = self._nav = self._ctx_js = self._ctx_nojs = None
+
+    @property
+    def active(self) -> bool:
+        return self._nav is not None
+
+    def png(self, p: Optional[Page]) -> Optional[bytes]:
+        if p is None:
+            return None
+        cle = _cle(p)
+        with _VERROU:
+            if cle in _CACHE:
+                _CACHE.move_to_end(cle)
+                return _CACHE[cle]
+        if not self.active:
+            return None
+        out = None
+        pg = None
+        try:
+            pg = (self._ctx_js if p.js else self._ctx_nojs).new_page()
+            pg.set_viewport_size({"width": p.largeur, "height": 900})
+            pg.set_content(p.html, wait_until="load", timeout=20000)
+            if p.js:
+                pg.wait_for_function("document.body.dataset.ok==='1' || document.body.dataset.ok==='0'", timeout=20000)
+                if pg.evaluate("document.body.dataset.ok") == "0":
+                    raise RuntimeError("dessin refusé")
+            opts = {"type": "jpeg", "quality": 88} if p.jpeg else {"type": "png"}
+            if p.selecteur:
+                out = pg.locator(p.selecteur).first.screenshot(timeout=20000, **opts)
+            else:
+                out = pg.screenshot(full_page=True, timeout=20000, **opts)
+        except Exception as exc:
+            logger.warning(f"[figures] rendu impossible : {str(exc)[:200]}")
+        finally:
+            if pg is not None:
+                try:
+                    pg.close()
+                except Exception:
+                    pass
+        with _VERROU:
+            _CACHE[cle] = out
+            while len(_CACHE) > _CACHE_MAX:
+                _CACHE.popitem(last=False)
+        return out
+
+
+def executer(fn: Callable[[Session], object], timeout: float = 180):
+    """Exécute fn(session) dans le fil dédié au navigateur (Playwright synchrone ne tourne pas dans la boucle asyncio)."""
+    def run():
+        with Session() as s:
+            return fn(s)
+    try:
+        return _EXEC.submit(run).result(timeout=timeout)
+    except Exception as exc:
+        logger.warning(f"[figures] figures non produites : {str(exc)[:200]}")
+        return None
+
+
+# ─── contexte ────────────────────────────────────────────────────────────────
+
+_SENS = re.compile(r"\s*\((entrant|sortant|dans les deux sens)\)\s*$", re.I)
+
+
+def sens_echange(x) -> str:
+    """« entrant », « sortant » ou « deux sens » : champ sens, sinon la mention en fin de description (anciennes specs)."""
+    s = (getattr(x, "sens", "") or "").lower()
+    if not s:
+        m = _SENS.search(getattr(x, "description", "") or "")
+        s = m.group(1).lower() if m else ""
+    if s.startswith("entr"):
+        return "entrant"
+    if s.startswith("sort"):
+        return "sortant"
+    return "deux sens" if s else ""
+
+
+def sans_sens(desc: str) -> str:
+    return _SENS.sub("", desc or "").strip()
+
+
+def _court(s: str, n: int) -> str:
+    s = (s or "").strip().rstrip(".")
+    return s if len(s) <= n else s[:n].rsplit(" ", 1)[0].rstrip(",;:( ") + "…"
+
+
+def _personne(taille: int = 18) -> str:
+    return (f'<svg width="{taille}" height="{int(taille * 1.2)}" viewBox="0 0 18 22"><circle cx="9" cy="5.5" r="4.2" fill="none" stroke="{ENCRE}" stroke-width="1.4"/>'
+            f'<path d="M1.5,21 C1.5,13 16.5,13 16.5,21" fill="none" stroke="{ENCRE}" stroke-width="1.4"/></svg>')
+
+
+def contexte(sfd, app: str) -> Optional[Page]:
+    ext = sfd.interfaces.interfaces_externes
+    if not ext:
+        return None
+    voisins: Dict[str, list] = {}
+    for x in ext:
+        voisins.setdefault((x.systeme_tiers or x.nom or "").strip() or "Applicatif non nommé", []).append(x)
+    groupes: Dict[str, list] = {"entrant": [], "sortant": [], "deux sens": []}
+    inconnus = set()
+    for nom, xs in voisins.items():
+        ss = {sens_echange(x) for x in xs}
+        if ss == {""}:
+            inconnus.add(nom)       # sens non précisé : rangé en bas, trait sans flèche
+            groupes["deux sens"].append((nom, xs))
+            continue
+        ss.discard("")
+        groupes[ss.pop() if len(ss) == 1 else "deux sens"].append((nom, xs))
+
+    systemes = {norm(n) for n in voisins}
+    personnes = [a for a in sfd.acteurs if norm(a.nom) not in systemes]
+    k, cols, wl = 0, {}, []
+    for g in groupes:
+        h = []
+        for nom, xs in groupes[g]:
+            flux = "".join(
+                f'<div class="fl"><span class="id">{e(x.id)}</span> {e(_court(sans_sens(x.description), 80))}'
+                + (f'<div class="fmt">{e(x.format_echange)}</div>' if x.format_echange and "préciser" not in x.format_echange.lower() else "")
+                + "</div>" for x in xs)
+            h.append(f'<div class="sys" id="s{k}"><div class="nm">{e(nom)}</div>{flux}</div>')
+            wl.append({"entrant": dict(a=f"s{k}", sa="r", b="app", sb="l", end=1, curve="h"),
+                       "sortant": dict(a="app", sa="r", b=f"s{k}", sb="l", end=1, curve="h"),
+                       "deux sens": dict(a="app", sa="b", b=f"s{k}", sb="t", curve="v",
+                                         **({} if nom in inconnus else dict(end=1, start=1)))}[g])
+            k += 1
+        cols[g] = "".join(h)
+    acts = "".join(f'<div class="act" id="a{i}">{_personne()}<div><div class="an">{e(a.nom)}</div>'
+                   f'<div class="muted" style="font-size:10.5px">{e((a.type or "").capitalize())}</div></div></div>'
+                   for i, a in enumerate(personnes))
+    wl += [dict(a=f"a{i}", sa="b", b="app", sb="t", color=LIGNE, width=1, curve="v") for i in range(len(personnes))]
+    nb_f = sum(len(m.fonctions) for m in sfd.modules)
+    sous_titre = ", ".join(t for t in [f"{len(sfd.modules)} modules" if sfd.modules else "", f"{nb_f} fonctions" if nb_f else ""] if t)
+    gauche = f'<div class="col"><div class="colh">Envoient à {e(app)}</div>{cols["entrant"]}</div>' if cols["entrant"] else "<div></div>"
+    droite = f'<div class="col"><div class="colh">Reçoivent de {e(app)}</div>{cols["sortant"]}</div>' if cols["sortant"] else "<div></div>"
+    n_inc, n_bas = len(inconnus), len(groupes["deux sens"])
+    titre_bas = (f"Échangent avec {e(app)} dans les deux sens" if not n_inc else
+                 "Sens de l'échange non précisé" if n_inc == n_bas else
+                 "Dans les deux sens (flèche double) ou sens non précisé (trait simple)")
+    bas = f'<div class="colh bh">{titre_bas}</div><div class="both">{cols["deux sens"]}</div>' if n_bas else ""
+    css = f"""
+.ctx{{display:grid;grid-template-columns:260px 190px 260px;column-gap:44px;row-gap:40px;align-items:center}}
+.acts{{grid-column:1/4;display:flex;justify-content:center;gap:12px;flex-wrap:wrap}}
+.act{{display:flex;gap:7px;align-items:center;border:1px solid {LIGNE};border-radius:4px;padding:6px 10px;background:#fff}}
+.an{{font-weight:bold;font-size:13px}}
+.col{{display:flex;flex-direction:column;gap:14px}}
+.colh{{font-size:12.5px;color:{GRIS};margin-bottom:-6px}}
+.bh{{grid-column:1/4;text-align:center;margin:0 0 -30px;padding-left:120px}}
+#app{{border:2.4px solid {PETROLE};border-radius:8px;padding:22px 16px;text-align:center;background:#fff}}
+#app .t{{font-size:23px;font-weight:bold;color:{PETROLE}}}#app .s{{font-size:12.5px;color:{GRIS};margin-top:4px}}
+.sys{{border:1.2px solid {ENCRE};border-radius:6px;padding:9px 11px;background:#fff}}
+.sys .nm{{font-weight:bold;font-size:14px;margin-bottom:4px}}
+.fl{{font-size:12.5px;margin-top:4px;line-height:1.35}}
+.fmt{{font-size:12px;color:{GRIS};margin-top:2px}}
+.both{{grid-column:1/4;display:flex;justify-content:center;gap:18px;flex-wrap:wrap}}.both .sys{{width:250px}}
+"""
+    corps = (f'<div class="fig"><div class="ctx">{f"<div class=acts>{acts}</div>" if acts else ""}{gauche}'
+             f'<div id="app"><div class="t">{e(app)}</div>{f"<div class=s>{e(sous_titre)}</div>" if sous_titre else ""}</div>'
+             f"{droite}{bas}</div></div>")
+    return page(corps, css, wires=wl)
+
+
+# ─── carte fonctionnelle ─────────────────────────────────────────────────────
+
+def carte_fonctionnelle(sfd) -> Optional[Page]:
+    mods = [m for m in sfd.modules if m.fonctions]
+    if not mods:
+        return None
+    par_ligne = min(len(mods), 3)
+    cols = []
+    for m in mods:
+        fs = "".join(f'<div class="fn{" crit" if (f.priorite or "").lower().startswith("crit") else ""}{" prop" if f.origine == "proposé" else ""}">'
+                     f'<span class="id fid">{e(f.id)}</span>{e(f.nom)}</div>' for f in m.fonctions)
+        cols.append(f'<div class="mod"><div class="mh"><span class="id fid">{e(m.id)}</span><div class="mn">{e(m.nom)}</div>'
+                    f'<div class="muted mc">{len(m.fonctions)} fonction{"s" if len(m.fonctions) > 1 else ""}</div></div>{fs}</div>')
+    crit = any((f.priorite or "").lower().startswith("crit") for m in mods for f in m.fonctions)
+    prop = any(f.origine == "proposé" for m in mods for f in m.fonctions)
+    leg = "".join([f'<span><i class="lg crit"></i>Fonction de priorité critique</span>' if crit else "",
+                   f'<span><i class="lg prop"></i>Fonction proposée, à confirmer en atelier</span>' if prop else ""])
+    css = f"""
+.map{{display:grid;grid-template-columns:repeat({par_ligne},256px);gap:14px;align-items:start}}
+.mod{{border:1.4px solid {ENCRE};border-radius:6px;padding:10px;display:flex;flex-direction:column;gap:7px}}
+.mh{{border-bottom:2px solid {PETROLE};padding-bottom:8px;margin-bottom:2px}}
+.mn{{font-weight:bold;font-size:14px;margin-top:2px}}.mc{{font-size:12px;margin-top:2px}}
+.fid{{display:block;font-size:11.5px}}
+.fn{{border:1px solid {LIGNE};border-radius:4px;padding:6px 8px;font-size:12.5px;line-height:1.3}}
+.fn.crit{{border-left:4px solid {PETROLE}}}.fn.prop{{border-style:dashed}}
+i.lg{{display:inline-block;width:22px;height:14px;border:1px solid {LIGNE};border-radius:3px}}
+i.lg.crit{{border-left:4px solid {PETROLE}}}i.lg.prop{{border-style:dashed}}
+"""
+    return page(f'<div class="fig"><div class="map">{"".join(cols)}</div>{f"<div class=leg>{leg}</div>" if leg else ""}</div>', css)
+
+
+# ─── place de l'applicatif dans les procédures ───────────────────────────────
+
+def participation(faits, par_figure: int = 20) -> List[Page]:
+    procs = [p for p in faits.procedures if p.deroule]
+    if not procs:
+        return []
+    procs.sort(key=lambda p: (-sum(1 for _, u in p.deroule if u), p.code or p.titre))
+    app = faits.applicatif
+    css = f"""
+.hd,.r{{display:grid;grid-template-columns:38px 270px 390px 58px;gap:10px;align-items:center}}
+.hd{{font-size:12px;color:{GRIS};padding-bottom:6px;border-bottom:1.4px solid {ENCRE}}}
+.r{{padding:6px 0;border-bottom:1px solid {FILET}}}
+.pc{{font-weight:bold;color:{PETROLE};font-size:13px}}.pt{{font-size:13px}}.pt small{{display:block;color:{GRIS};font-size:11.5px}}
+.st{{display:flex;gap:2px;flex-wrap:wrap}}
+.st i,.leg i{{display:block;width:11px;height:16px;border:1px solid {LIGNE};border-radius:2px}}
+.st i.on,.leg i.on{{background:{PETROLE};border-color:{PETROLE}}}
+.st i.gw,.leg i.gw{{width:10px;height:10px;transform:rotate(45deg);margin:3px 2px}}
+.st i.gw.on{{background:{PETROLE}}}
+.n{{font-size:12.5px;color:{GRIS};text-align:right}}.n b{{color:{ENCRE}}}
+"""
+    pages = []
+    for debut in range(0, len(procs), par_figure):
+        lignes = []
+        for p in procs[debut:debut + par_figure]:
+            n = sum(1 for _, u in p.deroule if u)
+            cells = "".join(f'<i class="{("gw " if k == "decision" else "") + ("on" if u else "")}"></i>' for k, u in p.deroule)
+            lignes.append(f'<div class="r"><div class="pc">{e(p.code)}</div><div class="pt">{e(p.titre)}'
+                          f'{f"<small>{e(p.ref)}</small>" if p.ref else ""}</div><div class="st">{cells}</div>'
+                          f'<div class="n"><b>{n}</b> / {len(p.deroule)}</div></div>')
+        corps = (f'<div class="fig"><div class="hd"><div>Réf.</div><div>Procédure</div><div>Étapes dans l\'ordre du déroulé</div>'
+                 f'<div style="text-align:right">{e(app)}</div></div>{"".join(lignes)}'
+                 f'<div class="leg"><span><i class="on"></i>Étape réalisée dans {e(app)}</span><span><i></i>Autre étape</span>'
+                 f'<span><i class="gw"></i>Décision</span></div></div>')
+        pages.append(page(corps, css))
+    return pages
+
+
+# ─── cas d'utilisation ───────────────────────────────────────────────────────
+
+def cas_utilisation(sfd, app: str) -> Optional[Page]:
+    ucs = sfd.cas_utilisation
+    if not ucs:
+        return None
+    acts = {a.id: a.nom for a in sfd.acteurs}
+    nom = lambda aid: acts.get(aid, aid)
+    prim = list(dict.fromkeys(u.acteur_principal for u in ucs if u.acteur_principal))
+    ovales = []
+    for u in ucs:
+        autres = [nom(a) for a in u.acteurs_secondaires if a and a != u.acteur_principal]
+        ovales.append(f'<div class="uc" id="u{len(ovales)}"><span class="id fid">{e(u.id)}</span>{e(u.nom)}'
+                      + (f'<div class="avec">avec {e(", ".join(autres))}</div>' if autres else "") + "</div>")
+    figs = "".join(f'<div class="ac" id="a{i}"><svg width="30" height="46" viewBox="0 0 30 46"><circle cx="15" cy="8" r="6.5" fill="none" stroke="{ENCRE}" stroke-width="1.4"/>'
+                   f'<path d="M15,15 V30 M3,21 H27 M15,30 L5,44 M15,30 L25,44" fill="none" stroke="{ENCRE}" stroke-width="1.4"/></svg><div>{e(nom(a))}</div></div>'
+                   for i, a in enumerate(prim))
+    wl = [dict(a=f"a{prim.index(u.acteur_principal)}", sa="r", b=f"u{j}", sb="l", width=1.2) for j, u in enumerate(ucs) if u.acteur_principal]
+    css = f"""
+.uml{{display:grid;grid-template-columns:140px 560px;gap:70px;align-items:center}}
+.side{{display:flex;flex-direction:column;gap:40px;align-items:center}}
+.ac{{display:flex;flex-direction:column;align-items:center;text-align:center;font-size:13px;font-weight:bold;gap:3px}}
+.bd{{border:1.6px solid {PETROLE};border-radius:6px;padding:36px 26px 22px;position:relative;display:flex;flex-direction:column;gap:12px}}
+.bt{{position:absolute;top:9px;left:12px;font-weight:bold;color:{PETROLE};font-size:14px}}
+.uc{{border:1.2px solid {ENCRE};border-radius:50%;padding:12px 34px;text-align:center;font-size:13px;background:#fff}}
+.fid{{display:block;font-size:12px}}
+.avec{{font-size:12px;color:{GRIS};margin-top:2px}}
+"""
+    corps = (f'<div class="fig"><div class="uml"><div class="side">{figs}</div>'
+             f'<div class="bd"><div class="bt">{e(app)}</div>{"".join(ovales)}</div></div>'
+             f'<div class="leg"><span>Trait plein : acteur principal du cas</span><span>« avec » : autres acteurs du cas</span></div></div>')
+    return page(corps, css, wires=wl)
+
+
+# ─── maquettes et écrans parcourus ───────────────────────────────────────────
+
+def maquette(html_ecran: str, design_css: str) -> Optional[Page]:
+    """Maquette d'un écran de la fiche, telle que l'applicatif l'affiche (1280 px). Saisie utilisateur : aucun script."""
+    if not (html_ecran or "").strip():
+        return None
+    doc = (f'<!DOCTYPE html><html><head><meta charset="utf-8"><style>{design_css or ""}</style>'
+           f'<style>html,body{{overflow:hidden}}</style></head><body>{html_ecran}</body></html>')
+    return Page(doc, js=False, selecteur=None, largeur=1280, jpeg=True)
+
+
+def ecrans_parcourus(uc, faits, vignette: Callable[[str], Optional[bytes]]) -> Optional[Page]:
+    """Écrans du déroulé nominal, dans l'ordre, avec la vignette de leur maquette quand la fiche en a une."""
+    import base64
+    ordre: List[list] = []
+    for st in uc.flux_nominal:
+        if st.ecran:
+            if not ordre or norm(ordre[-1][0]) != norm(st.ecran):
+                ordre.append([st.ecran, []])
+            ordre[-1][1].append(st.numero)
+    if len(ordre) < 2:
+        return None     # un seul écran : sa maquette figure déjà en partie Interfaces
+    cartes, wl = [], []
+    for i, (nom, nums) in enumerate(ordre):
+        ec = faits.ecran(nom) if faits is not None else None
+        img = vignette(nom) if ec is not None and ec.html else None
+        if img:
+            mime = "image/jpeg" if img[:2] == b"\xff\xd8" else "image/png"
+            vis = f'<div class="th"><img src="data:{mime};base64,{base64.b64encode(img).decode()}"></div>'
+        elif ec is not None:
+            vis = '<div class="th none">Écran de la fiche<br>sans maquette</div>'
+        else:
+            vis = '<div class="th none">Écran proposé<br>maquette à concevoir</div>'
+        etapes = (f"Étapes {', '.join(map(str, nums[:-1]))} et {nums[-1]}" if len(nums) > 1 else f"Étape {nums[0]}")
+        cartes.append(f'<div class="sc" id="c{i}">{vis}<div class="sn">{e(nom)}</div><div class="muted se">{etapes}</div></div>')
+        if i:
+            wl.append(dict(a=f"c{i - 1}", sa="r", b=f"c{i}", sb="l", end=1, color=PETROLE, width=1.6))
+    par_ligne = min(len(ordre), 3)
+    css = f"""
+.flow{{display:grid;grid-template-columns:repeat({par_ligne},320px);column-gap:54px;row-gap:30px;align-items:start}}
+.th{{width:320px;height:200px;border:1px solid {ENCRE};border-radius:4px;overflow:hidden;background:#fff}}
+.th img{{width:320px;display:block}}
+.th.none{{display:flex;align-items:center;justify-content:center;text-align:center;border-style:dashed;color:{GRIS};font-size:12px}}
+.sn{{font-weight:bold;font-size:14px;margin-top:8px}}.se{{font-size:13px;margin-top:2px}}
+"""
+    # retour à la ligne : la liaison descend vers l'écran suivant
+    for w in wl:
+        j = int(w["b"][1:])
+        if j % par_ligne == 0:
+            w.update(sa="b", sb="t", curve="v")
+    return page(f'<div class="fig"><div class="flow">{"".join(cartes)}</div></div>', css, wires=wl)
+
+
+# ─── séquence ────────────────────────────────────────────────────────────────
+
+def sequence(sch, app: str, personnes: Sequence[str] = ()) -> Optional[Page]:
+    msgs = list(getattr(sch, "messages", None) or [])
+    if not msgs:
+        return None
+    parts = list(dict.fromkeys(list(sch.participants or []) + [x for m in msgs for x in (m.de, m.vers)]))
+    idx = {p: i for i, p in enumerate(parts)}
+    W, X0, HEAD, LIGNE_TXT = 136, 74, 70, 16.5
+    xs = [X0 + i * W for i in range(len(parts))]
+    largeur = xs[-1] + X0
+
+    def place(m) -> Tuple[float, float]:
+        a, b = xs[idx[m.de]], xs[idx[m.vers]]
+        return (a + 46, W - 50) if a == b else (min(a, b) + 16, abs(b - a) - 26)
+
+    # hauteur de chaque message selon le nombre de lignes de son libellé (≈ 6,6 px par caractère à 12,5 px)
+    rangs, y = [], HEAD + 12
+    for m in msgs:
+        larg = max(place(m)[1], 110)
+        lignes = max(1, math.ceil(len(m.texte) * 6.6 / (larg - 8)))
+        y += 18 + lignes * LIGNE_TXT
+        rangs.append((y, lignes))
+        y += 12
+    hauteur = y + 14
+    pers = {norm(p) for p in personnes}
+    svg, labels = [], []
+    for i, p in enumerate(parts):
+        x = xs[i]
+        est_app = norm(p) == norm(app)
+        est_pers = bool(re.search(r"\(ACT\d+\)", p)) or norm(re.sub(r"\s*\(.*?\)\s*$", "", p)) in pers
+        lib = re.sub(r"\s*\(ACT\d+\)", "", p)
+        svg.append(f'<line x1="{x}" y1="{HEAD}" x2="{x}" y2="{hauteur - 8}" stroke="{LIGNE}" stroke-dasharray="4 3"/>')
+        if est_pers:
+            labels.append(f'<div class="pp" style="left:{x - W / 2 + 6}px;width:{W - 12}px;top:0;height:{HEAD - 6}px">'
+                          f'{_personne(15)}<div>{e(lib)}</div></div>')
+        else:
+            labels.append(f'<div class="pb{" app" if est_app else ""}" style="left:{x - W / 2 + 8}px;width:{W - 16}px;top:6px;height:{HEAD - 14}px">'
+                          f"<div>{e(lib)}</div></div>")
+    for k, m in enumerate(msgs):
+        y, lignes = rangs[k]
+        a, b = xs[idx[m.de]], xs[idx[m.vers]]
+        coul = GRIS if m.retour else ENCRE
+        dash = ' stroke-dasharray="5 3"' if m.retour else ""
+        gauche, larg = place(m)
+        if a == b:
+            svg.append(f'<path d="M{a},{y - 10} h40 v18 h-36" fill="none" stroke="{coul}" stroke-width="1.2"{dash} marker-end="url(#f)"/>')
+        else:
+            svg.append(f'<line x1="{a}" y1="{y}" x2="{b + (-4 if b > a else 4)}" y2="{y}" stroke="{coul}" stroke-width="1.2"{dash} marker-end="url(#f)"/>')
+        svg.append(f'<circle cx="{a}" cy="{y}" r="9" fill="{PETROLE}"/><text x="{a}" y="{y + 3.6}" text-anchor="middle" font-size="10" '
+                   f'font-weight="bold" fill="#fff" font-family="Arial">{k + 1}</text>')
+        h = lignes * LIGNE_TXT + 8
+        labels.append(f'<div class="msg" style="left:{gauche}px;width:{max(larg, 110)}px;top:{y - 12 - h}px;height:{h}px">'
+                      f"<div>{e(m.texte)}</div></div>")
+    css = f"""
+.seq{{position:relative;width:{largeur}px;height:{hauteur}px}}
+.seq svg{{position:absolute;left:0;top:0}}
+.pb,.pp,.msg{{position:absolute;display:flex;justify-content:center;text-align:center}}
+.pb{{border:1.2px solid {ENCRE};border-radius:5px;align-items:center;font-size:12.5px;font-weight:bold;padding:0 6px;background:#fff}}
+.pb.app{{border:2.2px solid {PETROLE};color:{PETROLE}}}
+.pp{{flex-direction:column;align-items:center;justify-content:flex-end;font-size:12.5px;font-weight:bold;gap:2px;line-height:1.2}}
+.msg{{align-items:flex-end;font-size:12.5px;line-height:{LIGNE_TXT}px}}
+.msg div{{background:#fff;padding:0 4px}}
+"""
+    marker = (f'<defs><marker id="f" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">'
+              f'<path d="M0,0 L10,5 L0,10 z" fill="{ENCRE}"/></marker></defs>')
+    corps = (f'<div class="fig"><div class="seq"><svg width="{largeur}" height="{hauteur}">{marker}{"".join(svg)}</svg>'
+             f'{"".join(labels)}</div></div>')
+    return page(corps, css, largeur=max(1400, largeur + 60))
+
+
+def largeur_cm(img: Optional[bytes], maxi: float = 17.0) -> float:
+    """Largeur d'impression d'une figure : 830 px de mise en page = 17 cm ; une petite figure n'est pas agrandie."""
+    try:
+        import io
+        from PIL import Image
+        w = Image.open(io.BytesIO(img)).size[0] / (1.5 if img[:2] == b"\xff\xd8" else 2)
+    except Exception:
+        return maxi
+    return round(min(maxi, max(6.0, w * 17 / 830)), 2)
