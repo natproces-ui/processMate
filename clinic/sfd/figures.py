@@ -283,27 +283,29 @@ def contexte(sfd, app: str) -> Optional[Page]:
     pl = lambda n, mot: f"{n} {mot}{'s' if n > 1 else ''}"
     sous_titre = ", ".join(t for t in [pl(len(sfd.modules), "module") if sfd.modules else "", pl(nb_f, "fonction") if nb_f else ""] if t)
     gauche = f'<div class="col"><div class="colh">Envoient à {e(app)}</div>{cols["entrant"]}</div>' if cols["entrant"] else "<div></div>"
-    droite = f'<div class="col"><div class="colh">Reçoivent de {e(app)}</div>{cols["sortant"]}</div>' if cols["sortant"] else "<div></div>"
+    droite = f'<div class="col"><div class="colh dr">Reçoivent de {e(app)}</div>{cols["sortant"]}</div>' if cols["sortant"] else "<div></div>"
     n_inc, n_bas = len(inconnus), len(groupes["deux sens"])
     titre_bas = (f"Échangent avec {e(app)} dans les deux sens" if not n_inc else
                  "Sens de l'échange non précisé" if n_inc == n_bas else
                  "Dans les deux sens (flèche double) ou sens non précisé (trait simple)")
-    bas = f'<div class="colh bh">{titre_bas}</div><div class="both">{cols["deux sens"]}</div>' if n_bas else ""
+    # intitulé sous les boîtes du bas : aucune liaison ne le traverse
+    bas = f'<div class="both">{cols["deux sens"]}</div><div class="colh bh">{titre_bas}</div>' if n_bas else ""
     css = f"""
 .ctx{{display:grid;grid-template-columns:260px 190px 260px;column-gap:44px;row-gap:40px;align-items:center}}
 .acts{{grid-column:1/4;display:flex;justify-content:center;gap:12px;flex-wrap:wrap}}
 .act{{display:flex;gap:7px;align-items:center;border:1px solid {LIGNE};border-radius:4px;padding:6px 10px;background:#fff}}
 .an{{font-weight:bold;font-size:13px}}
 .col{{display:flex;flex-direction:column;gap:14px}}
-.colh{{font-size:12.5px;color:{GRIS};margin-bottom:-6px}}
-.bh{{grid-column:1/4;text-align:center;margin:0 0 -30px;padding-left:120px}}
+.colh{{font-size:12.5px;color:{GRIS};margin-bottom:-6px;align-self:flex-start;position:relative;z-index:1;background:#fff;padding:0 4px 0 0}}
+.colh.dr{{align-self:flex-end;padding:0 0 0 4px}}
+.bh{{grid-column:1/4;justify-self:center;margin:-28px 0 0;padding:0}}
 #app{{border:2.4px solid {PETROLE};border-radius:8px;padding:22px 16px;text-align:center;background:#fff}}
 #app .t{{font-size:23px;font-weight:bold;color:{PETROLE}}}#app .s{{font-size:12.5px;color:{GRIS};margin-top:4px}}
 .sys{{border:1.2px solid {ENCRE};border-radius:6px;padding:9px 11px;background:#fff}}
 .sys .nm{{font-weight:bold;font-size:14px;margin-bottom:4px}}
 .fl{{font-size:12.5px;margin-top:4px;line-height:1.35}}
 .fmt{{font-size:12px;color:{GRIS};margin-top:2px}}
-.both{{grid-column:1/4;display:flex;justify-content:center;gap:18px;flex-wrap:wrap}}.both .sys{{width:250px}}
+.both{{grid-column:1/4;margin-top:34px;display:flex;justify-content:center;gap:18px;flex-wrap:wrap}}.both .sys{{width:250px}}
 """
     corps = (f'<div class="fig"><div class="ctx">{f"<div class=acts>{acts}</div>" if acts else ""}{gauche}'
              f'<div id="app"><div class="t">{e(app)}</div>{f"<div class=s>{e(sous_titre)}</div>" if sous_titre else ""}</div>'
@@ -364,9 +366,11 @@ def participation(faits, par_figure: int = 20) -> List[Page]:
 .n{{font-size:12.5px;color:{GRIS};text-align:right}}.n b{{color:{ENCRE}}}
 """
     pages = []
-    for debut in range(0, len(procs), par_figure):
+    # parts égales : 61 procédures donnent 16, 15, 15, 15 et non 20, 20, 20, 1
+    taille = -(-len(procs) // -(-len(procs) // par_figure)) if procs else par_figure
+    for debut in range(0, len(procs), taille):
         lignes = []
-        for p in procs[debut:debut + par_figure]:
+        for p in procs[debut:debut + taille]:
             n = sum(1 for _, u in p.deroule if u)
             cells = "".join(f'<i class="{("gw " if k == "decision" else "") + ("on" if u else "")}"></i>' for k, u in p.deroule)
             lignes.append(f'<div class="r"><div class="pc">{e(p.code)}</div><div class="pt">{e(p.titre)}'
