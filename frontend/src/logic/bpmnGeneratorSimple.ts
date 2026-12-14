@@ -14,6 +14,7 @@ import {
     reachableInLane,
     computeRanks,
 } from './bpmnGraphModel';
+import { routeDiagram, type RNode, type RObstacle, type REdge } from './bpmnOrthoRouter';
 
 // ─────────────────────────────────────────────────────────────
 // CONSTANTES
@@ -23,9 +24,9 @@ import {
 export const POOL_Y = -20;   // Y du pool (bpmn-js convention)
 const LANE_HEADER = 100;   // hauteur de l'en-tête de lane (label)
 export const START_Y = 80;    // Y du premier élément
-export const STEP_Y = 130;   // espacement vertical entre rangs
-export const LANE_W = 280;   // largeur d'une lane normale
-export const SPLIT_LANE_W = 560;   // largeur d'une lane avec split gateway (2 sous-colonnes)
+export const STEP_Y = 150;   // espacement vertical entre rangs (couloir libre sous l'outil pour les flèches)
+export const LANE_W = 300;   // largeur d'une lane normale
+export const SPLIT_LANE_W = 600;   // largeur d'une lane avec split gateway (2 sous-colonnes)
 export const NODE_W = 220;
 export const NODE_H = 60;
 export const GW_SIZE = 50;
@@ -78,6 +79,14 @@ export function nodeH(type: NodeType): number {
     if (type === 'StartEvent' || type === 'EndEvent') return EV_SIZE;
     if (isGateway(type)) return GW_SIZE;
     return NODE_H;
+}
+
+/** Largeur réellement dessinée de l'étiquette d'un outil (barre, roue, texte de 11 px ; deux noms puis « +N »). */
+export const TOOL_MAX_W = 140;
+export function toolLabelWidth(outil: string): number {
+    const names = (outil || '').split(/\s*[,;]\s*/).map(s => s.trim()).filter(Boolean);
+    const label = names.length > 2 ? `${names.slice(0, 2).join(', ')} +${names.length - 2}` : names.join(', ');
+    return Math.min(TOOL_MAX_W, Math.round(24 + label.length * 6.1));
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -313,6 +322,41 @@ export function generateBPMNSimple(
 
     const nodeMap = new Map(data.map(r => [r.id, r]));
 
+    // ── Routage des flèches : contourne étapes, passerelles, événements et étiquettes d'outil ──
+    const hasTool = (r: Table1Row) => !!r.outil?.trim() && r.typeBpmn !== 'StartEvent' && r.typeBpmn !== 'EndEvent';
+    const rNodes: RNode[] = [];
+    const rObstacles: RObstacle[] = [];
+    for (const row of data) {
+        const pos = positions.get(row.id);
+        if (!pos) continue;
+        const type = row.typeBpmn as NodeType;
+        const kind = isGateway(type) ? 'gateway' : (type === 'StartEvent' || type === 'EndEvent') ? 'event' : 'task';
+        const n: RNode = { id: row.id, kind, rect: { x: pos.x, y: pos.y, w: pos.w, h: pos.h } };
+        if (kind === 'gateway') n.label = row.condition || row.étape || '';
+        if (kind === 'event') n.label = row.étape || '';
+        if (hasTool(row)) {
+            const tw = toolLabelWidth(row.outil);
+            rObstacles.push({ rect: { x: pos.x, y: pos.y + pos.h + TOOL_OFFSET, w: tw, h: TOOL_H }, pad: 6 });
+            // la sortie basse quitte l'étape à droite de l'étiquette d'outil
+            if (pos.x + tw > pos.cx - 14) n.bottomPortX = Math.round((pos.x + tw + pos.x + pos.w) / 2);
+            n.leftBusy = true;
+        }
+        rNodes.push(n);
+    }
+    const rEdges: REdge[] = edges
+        .filter(e => positions.has(e.src) && positions.has(e.tgt))
+        .map(e => ({ id: `Flow_${e.src}_${e.tgt}`, src: e.src, tgt: e.tgt, label: e.label }));
+    const laneBounds: number[] = [];
+    for (const a of acteurs) laneBounds.push(laneX.get(a) ?? 0);
+    laneBounds.push(poolWidth);
+    const routed = routeDiagram({
+        nodes: rNodes,
+        obstacles: rObstacles,
+        edges: rEdges,
+        area: { x: 0, y: START_Y - 50, w: poolWidth, h: POOL_Y + poolHeight - (START_Y - 50) },
+        avoidX: laneBounds,
+    });
+
     // ── Lanes XML ─────────────────────────────────────────────
     let lanesXML = '';
     for (const acteur of acteurs) {
@@ -425,11 +469,13 @@ export function generateBPMNSimple(
         <dc:Bounds x="${Math.round(absX)}" y="${Math.round(absY)}" width="${pos.w}" height="${pos.h}"/>`;
 
         if (isEv || isGw) {
-            const lw = isGw ? 100 : 80;
-            const lh = 40;
+            const lb = routed.nodeLabels.get(row.id);
+            const [bx, by, bw, bh] = lb
+                ? [lb.x, lb.y, lb.w, lb.h]
+                : [absX + pos.w / 2 - 45, absY + pos.h + 5, 90, 40];
             shapesXML += `
         <bpmndi:BPMNLabel>
-          <dc:Bounds x="${Math.round(absX + pos.w / 2 - lw / 2)}" y="${Math.round(absY + pos.h + 5)}" width="${lw}" height="${lh}"/>
+          <dc:Bounds x="${Math.round(bx)}" y="${Math.round(by)}" width="${Math.round(bw)}" height="${Math.round(bh)}"/>
         </bpmndi:BPMNLabel>`;
         }
 
@@ -441,7 +487,7 @@ export function generateBPMNSimple(
             const ty = Math.round(absY + pos.h + TOOL_OFFSET);
             const tx = Math.round(absX); // aligné à gauche de la tâche
             shapesXML += `      <bpmndi:BPMNShape id="${tid}_di" bpmnElement="${tid}">
-        <dc:Bounds x="${tx}" y="${ty}" width="140" height="${TOOL_H}"/>
+        <dc:Bounds x="${tx}" y="${ty}" width="${toolLabelWidth(row.outil)}" height="${TOOL_H}"/>
       </bpmndi:BPMNShape>\n`;
         }
     }
@@ -601,8 +647,13 @@ export function generateBPMNSimple(
         for (const out of (row.outputs || [])) {
             if (!out.targetId) continue;
             const flowId = `Flow_${row.id}_${out.targetId}`;
-            const wps = computeWaypoints(row.id, out.targetId);
-            edgesXML += `      <bpmndi:BPMNEdge id="${flowId}_di" bpmnElement="${flowId}">\n${wps}      </bpmndi:BPMNEdge>\n`;
+            const route = routed.routes.get(flowId);
+            const wps = route ? route.map(([x, y]) => wp(x, y)).join('') : computeWaypoints(row.id, out.targetId);
+            const lb = routed.edgeLabels.get(flowId);
+            const labelXML = lb && out.label
+                ? `        <bpmndi:BPMNLabel>\n          <dc:Bounds x="${Math.round(lb.x)}" y="${Math.round(lb.y)}" width="${Math.round(lb.w)}" height="${Math.round(lb.h)}"/>\n        </bpmndi:BPMNLabel>\n`
+                : '';
+            edgesXML += `      <bpmndi:BPMNEdge id="${flowId}_di" bpmnElement="${flowId}">\n${wps}${labelXML}      </bpmndi:BPMNEdge>\n`;
         }
     }
 
